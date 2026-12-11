@@ -635,6 +635,26 @@ class UiRegressionTests(unittest.TestCase):
         self.assertIn('<li class="correct symbol">√</li>', html_text)
         self.assertEqual(questions[0]["answer"], "A. 速度；C. 动量")
 
+    def test_word_paste_junk_is_dropped_by_parser_and_exporter(self):
+        from bs4 import BeautifulSoup
+        from modules.answer_format import align_ai_answers
+        from modules.exporter import build_export_html
+        from modules.question_parser import extract_rich_text
+
+        html = ('<div><!--[if gte mso 9]><xml><o:TargetScreenSize>800x600</o:TargetScreenSize></xml><![endif]-->'
+                '<style>table.MsoNormalTable{mso-style-name:普通表格;}</style><!--StartFragment-->'
+                '(1)信息码为0100，求HDB3码。<br>(2)求信息码。<!--EndFragment--></div>')
+        self.assertEqual(extract_rich_text(BeautifulSoup(html, "html.parser").div), "(1)信息码为0100，求HDB3码。\n(2)求信息码。")
+
+        saved = {"title": "[if gte mso 9]><xml>\n <w:View>Normal</w:View>\n</xml><![endif][if gte mso 10]>\n<style>\n"
+                          " table.MsoNormalTable{mso-style-name:普通表格;}\n</style>\n<![endif]StartFragment\n"
+                          "(1)信息码为0100，求HDB3码。\nEndFragment",
+                 "question_type": "计算题", "options": [], "answer": "0+1 000+1"}
+        self.assertEqual(align_ai_answers([saved])[0]["title"].strip(), "(1)信息码为0100，求HDB3码。")
+        html_text = build_export_html([saved])
+        self.assertNotIn("mso", html_text.split("<main", 1)[-1])
+        self.assertIn('class="q kind-open keep"', html_text)
+
     def test_pdf_browser_override_and_missing_browser(self):
         from modules import exporter
 

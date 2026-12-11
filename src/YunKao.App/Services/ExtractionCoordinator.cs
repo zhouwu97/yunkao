@@ -782,23 +782,33 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         await WaitForNextMarkerAsync(marker.SessionId, marker.Generation, question.Marker, cancellationToken).ConfigureAwait(true);
     }
 
+    private static readonly TimeSpan NextQuestionPollInterval = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan NextQuestionTimeout = TimeSpan.FromSeconds(10);
+
     private async Task WaitForNextMarkerAsync(
         Guid sessionId,
         long generation,
         string previousMarker,
         CancellationToken cancellationToken)
     {
-        await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(true);
-        if (generation != CurrentSessionGeneration || !_session.IsCurrent(sessionId)) return;
-        string marker = await _browser.Service.ReadQuestionMarkerAsync(cancellationToken).ConfigureAwait(true);
-        if (!string.IsNullOrWhiteSpace(marker) && !string.Equals(marker, previousMarker, StringComparison.Ordinal))
+        // 翻页后轮询题目标记，一变化就进入下一题；不再固定等待 3 秒。
+        // 桥接器的 questionReady 可能同时入队，重复标记由 HandleQuestionReadyAsync 去重。
+        var deadline = DateTime.UtcNow + NextQuestionTimeout;
+        while (DateTime.UtcNow < deadline)
         {
-            _markerQueue.Writer.TryWrite(new QuestionMarker(
-                sessionId,
-                generation,
-                CreateMarkerJson(marker),
-                0));
-            return;
+            await Task.Delay(NextQuestionPollInterval, cancellationToken).ConfigureAwait(true);
+            if (generation != CurrentSessionGeneration || !_session.IsCurrent(sessionId)
+                || _session.Status != ExtractionStatus.Running) return;
+            string marker = await _browser.Service.ReadQuestionMarkerAsync(cancellationToken).ConfigureAwait(true);
+            if (!string.IsNullOrWhiteSpace(marker) && !string.Equals(marker, previousMarker, StringComparison.Ordinal))
+            {
+                _markerQueue.Writer.TryWrite(new QuestionMarker(
+                    sessionId,
+                    generation,
+                    CreateMarkerJson(marker),
+                    0));
+                return;
+            }
         }
 
         if (generation == CurrentSessionGeneration

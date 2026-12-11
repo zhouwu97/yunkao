@@ -128,10 +128,31 @@ def normalize_answer(question, answer):
     return text
 
 
+_OFFICE_JUNK = re.compile(
+    r'(?:<!--)?\[if [^\]]*\]>?.*?<!\[endif\](?:-->)?'   # Word 条件注释块
+    r'|<!\[endif\](?:-->)?|\b(?:StartFragment|EndFragment)\b',
+    re.S | re.I,
+)
+
+
+def clean_office_junk(text):
+    """去掉从 Word 粘贴到平台时混进题目的条件注释、XML 和样式定义。"""
+    if not text or ("[if " not in text and "Fragment" not in text and "endif" not in text):
+        return text
+    cleaned = _OFFICE_JUNK.sub("", text)
+    return re.sub(r'^\s+', '', cleaned)
+
+
 def align_ai_answers(questions):
-    """导出前只整理 AI 补全的答案，平台原始答案保持不动。"""
+    """导出前整理题目：清理 Office 粘贴残留；AI 补全的答案按原始格式整理，平台原始答案保持不动。"""
     aligned = []
     for question in questions or []:
+        fields = {key: clean_office_junk(question.get(key)) for key in ("title", "answer", "analysis")
+                  if isinstance(question.get(key), str)}
+        options = question.get("options") or []
+        cleaned_options = [clean_office_junk(o) if isinstance(o, str) else o for o in options]
+        if any(fields[k] != question.get(k) for k in fields) or cleaned_options != options:
+            question = dict(question, **fields, options=cleaned_options)
         if question.get("answer_source") == "ai" and question.get("answer"):
             normalized = normalize_answer(question, question.get("answer"))
             if normalized != question.get("answer"):

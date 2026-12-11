@@ -1356,6 +1356,10 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
             short = _is_short_answer(HTML_ANSWER_PREFIX.sub("", answer))
             content = rich_text_to_html(answer, image_cache, True)
             cls = "ans short" if short else "ans"
+            plain_answer = HTML_ANSWER_PREFIX.sub("", answer)
+            if not short and "![img]" not in plain_answer and \
+                    sum(1 + len(line) // 40 for line in plain_answer.strip().splitlines()) <= 4:
+                cls += " compact"  # 只有几行：标签和内容整块换页，避免标签单独留在上一页
             if content.startswith('<img class="math tall"'):
                 cls += " starts-tall"  # 整块公式图无法跨页拆分，标签随它走
             if compact_answer and short and badge:
@@ -1410,6 +1414,9 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
 
             sol = solution_blocks(q, compact_answer=filled)
             sol_html = f'<div class="sol">{"".join(sol)}</div>' if sol else ""
+            # 题干和几行短答案整题换页，避免题干单独留在页底
+            keep = " keep" if kind == "open" and ("ans compact" in sol_html or "ans short" in sol_html) and "<img" not in stem_html + sol_html \
+                and len(_plain_answer(q.get("title") or "")) <= 160 else ""
             has_answer = bool((q.get("answer") or "").strip() or (q.get("analysis") or "").strip())
             reveal = '<button class="reveal" type="button">查看答案</button>' if has_answer else ""
 
@@ -1419,7 +1426,7 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
                 practice = f'<div class="work" style="--lines:{lines}" aria-hidden="true"><span>作答区</span></div>'
 
             body.append(
-                f'<article class="q kind-{kind}" id="{qid}"><div class="stem"><span class="qno">{i}</span>'
+                f'<article class="q kind-{kind}{keep}" id="{qid}"><div class="stem"><span class="qno">{i}</span>'
                 f'<div class="stem-text">{stem_html}</div></div>'
                 f"{opts_html}{practice}{reveal}{sol_html}</article>"
             )
@@ -1666,6 +1673,8 @@ body.hide-ana .ana {{ display:none; }}
 
   .stem, .fig-wrap, .opts, .work, .tag, .key-no {{ break-inside:avoid; }}
   .sec h2, .key h3, .starts-tall .tag {{ break-after:avoid; }}
+  .ans.compact {{ break-inside:avoid; }}
+  .q.keep {{ break-inside:avoid; }}
   body.mode-practice .q {{ break-inside:avoid; }}
   /* 练习版打印：屏幕上点过“查看答案”也一律不印答案 */
   body.mode-practice .q.open .sol {{ display:none; }}

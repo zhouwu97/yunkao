@@ -38,6 +38,9 @@ def is_placeholder_answer(answer_text):
     return False
 
 
+SKIPPED_TAGS = {"style", "script", "xml", "object", "meta", "link", "template", "noscript"}
+
+
 def extract_rich_text(element):
     if not element:
         return ""
@@ -47,7 +50,12 @@ def extract_rich_text(element):
 
     for child in element.contents:
         if isinstance(child, str):
+            # 注释、CDATA、声明等（如 Word 粘贴带来的 <!--[if gte mso 9]>）不是题目文字
+            if type(child).__name__ not in ("NavigableString", "str"):
+                continue
             text += child
+        elif child.name in SKIPPED_TAGS:
+            continue
         elif child.name == "br":
             text += "\n"
         elif child.name == "img":
