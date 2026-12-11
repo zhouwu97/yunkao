@@ -88,9 +88,32 @@ def smoke(worker: Path) -> dict:
                         else:
                             content = path.read_text(encoding="utf-8")
                         assert "Content-Length" in content
+                        # 练习版 Word 末尾附「参考答案与解析」，正文里不能出现答案
+                        body, _, key = content.partition("参考答案与解析")
                         for sentinel in (question["answer"], question["analysis"]):
-                            assert (sentinel in content) == include_answers
+                            assert (sentinel in body) == include_answers
+                            if format_name == "docx" and not include_answers:
+                                assert sentinel in key
                         exports += 1
+
+                # HTML 与浏览器路线 PDF（需要本机 Edge/Chrome；找不到时 Worker 会退回 Office）
+                for include_answers in (True, False):
+                    path = root / f"中文 题库 html {include_answers}.html"
+                    call("export", {"format": "html", "filePath": str(path),
+                                    "questions": [question], "includeAnswers": include_answers})
+                    page = path.read_text(encoding="utf-8")
+                    assert "mode-answer" in page if include_answers else "mode-practice" in page
+                    exports += 1
+                pdf_path = root / "中文 题库.pdf"
+                call("export", {"format": "pdf", "filePath": str(pdf_path), "questions": [question],
+                                "includeAnswers": True})
+                assert pdf_path.read_bytes()[:5] == b"%PDF-" and pdf_path.stat().st_size > 10_000
+                # Chromium 打印的 PDF 由 Skia 生成；Office 退回路线没有这个标记。元数据已加密，需解密后读取
+                import fitz
+                with fitz.open(pdf_path) as pdf:
+                    assert pdf.metadata.get("encryption"), "PDF 未加密"
+                    pdf_engine = "browser" if "Skia" in (pdf.metadata.get("producer") or "") else "office"
+                exports += 1
 
                 # An image failure must stay on stderr and leave framing usable.
                 broken = dict(question, title="图片容错 ![img]<data:image/png;base64,invalid>")
@@ -101,7 +124,8 @@ def smoke(worker: Path) -> dict:
                 process.wait(timeout=5)
                 assert process.returncode == 0
                 return {"worker": str(worker), "parsedFixtures": len(questions),
-                        "answerAndPracticeExports": exports, "imageFailureRecovery": "passed",
+                        "answerAndPracticeExports": exports, "pdfEngine": pdf_engine,
+                        "imageFailureRecovery": "passed",
                         "shutdown": "passed"}
             finally:
                 if process.poll() is None:
