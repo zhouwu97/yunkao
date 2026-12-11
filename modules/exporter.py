@@ -1425,10 +1425,12 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
             )
             if has_answer:
                 key_sol = solution_blocks(q, compact_answer=False)
+                key_len = len(_plain_answer(HTML_ANSWER_PREFIX.sub("", q.get("answer") or "")))
                 short = (len(key_sol) == 1 and "short" in key_sol[0][:30]
-                         and len(_plain_answer(HTML_ANSWER_PREFIX.sub("", q.get("answer") or ""))) <= 12)
+                         and key_len <= (20 if kind in ("choice", "judge", "fill") else 12))
+                key_cls = (" short wide" if key_len > 10 else " short") if short else ""
                 key_items.append(
-                    f'<div class="key-item{" short" if short else ""}"><a class="key-no" href="#{qid}">{i}.</a>'
+                    f'<div class="key-item{key_cls}"><a class="key-no" href="#{qid}">{i}.</a>'
                     f'<div class="key-body">{"".join(key_sol)}</div></div>'
                 )
         body.append("</section>")
@@ -1683,6 +1685,7 @@ body.hide-ana .ana {{ display:none; }}
   .key-item:not(.short) .ans:not(.short) .ct {{ display:block; }}
   .key-list {{ display:block; }}
   .key-item.short {{ display:inline-block; width:24%; border-bottom:0; vertical-align:top; padding:2pt 0 2pt 18pt; }}
+  .key-item.short.wide {{ width:49%; }}
   .key-item.short .ans {{ display:inline; }}
   .key-item.short .tag {{ display:none; }}
   .key-item.short .key-no {{ position:static; display:inline-block; width:auto; margin-right:4pt; }}
