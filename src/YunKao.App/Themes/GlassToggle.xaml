@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:glass="using:YunKao.Controls">
   <Style x:Key="LiquidGlassToggleStyle" TargetType="glass:LiquidGlassToggleSwitch">
+    <Setter Property="UseLensOptics" Value="True" />
     <Setter Property="MinWidth" Value="56" />
     <Setter Property="MinHeight" Value="44" />
     <Setter Property="UseSystemFocusVisuals" Value="True" />

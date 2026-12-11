@@ -58,7 +58,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-worker.ps1 -PackageForApp -
 
 正式桌面入口是 `src/YunKao.App`；根目录的 `main.py` 和 `ui/` 是保留的旧版 PySide6 界面。
 
-液态玻璃独立演示：运行 `.\tools\run-glass-demo.ps1`，左侧观察移动透镜，右侧按住真实应用卡片或按钮拉扯，位置固定、松手回弹；加 `-Capture` 保存移动透镜七阶段及卡片、按钮各六阶段的 GPU 帧和状态数据。实现与验证记录见 [liquid-glass-study.md](liquid-glass-study.md)。
+液态玻璃独立演示：运行 `.\tools\run-glass-demo.ps1`，左侧观察移动透镜，右侧卡片与正文小幅跟手、松手回原位；开关保留饱和绿色，按住时呈现玻璃透镜，快速拖动、反向和松手会产生连续拉伸与回摆。主程序设置页六个开关共用这套动效与样式。加 `-Capture` 保存移动透镜七阶段及卡片、按钮各六阶段的 GPU 帧和状态数据。实现与验证记录见 [liquid-glass-study.md](liquid-glass-study.md)。
 
 ## 测试与打包
 

@@ -76,3 +76,17 @@ dotnet test src/YunKao.Tests/YunKao.Tests.csproj -c Debug
 `tools/LiquidGlassToggleDemo` 直接链接项目的控件、`GlassToggle.xaml`、运动模型和共享渲染器，放大查看以原生分辨率绘制，不用 Viewbox 放大小位图。独立 Demo 不初始化账号和业务服务。两处共用相同形状、弹簧、轨道变色及光学参数，避免复制实现后产生差异。
 
 接入版编译成功，195 项 C# 测试、28 项 Direct2D GPU 检查通过；其中新增开关轮廓、肩部折射、轨道透色及光学强度不改变外形的检查。共享代码的独立 Demo 已截图核对按住和恢复阶段；这些截图由“自动演示”模型重放产生，不作为真实鼠标路由通过的证据。项目已打开到设置页，UIA 可读取全部六个开关的名称与 ToggleState，最终真实拖动由用户手动查看。当前画面与 GPU 证据分别在 `build/integrated-switch-demo/review`、`build/integrated-glass-switch/review`、`build/switch-gpu-review`。
+
+### 弹性开关动效接入主程序（2026-11-25）
+
+`LiquidGlassToggleStyle` 统一启用 `UseLensOptics`，设置页六个开关通过原有 `RowToggleStyle` 继承，独立 Demo 也使用相同样式。保留轨道原本的不透明灰色／绿色，不通过淡化绿色制造透射。速度拉伸、水平滞后弯曲和垂直拉动使用连续弹簧，反向、松手与重新按住保留状态和速度；曲面变形同时进入覆盖率、法线、折射和方向高光。按住停止运动后，额外形变和光学能量归零；松手余下回摆结束后恢复普通白色滑块。键盘、取消、减少动画及实体材质沿用原有语义与回退。
+
+主程序 Release 自包含构建位于 `build/yunkao-liquid-motion/`。203 项 C# 测试通过；共享 GPU 探针有 36 项检查通过，覆盖饱和绿色、轨道边界折射、滞后轮廓和反向对称。主程序设置页已用真实鼠标完成慢拖、快速反向和 Esc 取消，录制 71 帧；按住时原生像素为 RGB(45, 212, 79)，保持饱和绿色。取消前后开关语义状态和配置文件哈希均一致，没有提交测试设置。原始帧、捕获时间及 3 倍显示 GIF 位于 `build/project-liquid-motion-qa/`；此证据来自主程序可见窗口。
+
+### 轻点时序统一（2026-11-25）
+
+快速松手原先同时触发位移与压力回落，玻璃尚未在原端鼓起就开始收缩；自动演示又额外插入快速反向，造成点击与演示节奏不同。现在两者共用“原端鼓起 → 平滑滑动 → 另一端收回”的运动时序，并按用户反馈整体提速 15%。真实拖动、重新抓取、取消、键盘、UIA 和减少动画保留原有输入语义；IsOn 在真实松手时提交一次，后续光学播放不重复写设置。
+
+210 项 C# 测试通过。首次新增时序回归在旧实现的双向、30/60/120 Hz 六种情况下均失败；修复后原用例通过。首版余震尾部调度 1.73 秒超过用例上限，调整自动点击的回弹阻尼后通过。原拖动弹簧保持原值。Release 自包含构建为 `build/yunkao-switch-final/`，放大 Demo 为 `build/switch-tap-final-demo/`，综合 Demo 为 `build/liquid-glass-tap-final-demo/`。
+
+最终主程序和放大 Demo 均使用 OS 鼠标完成双向轻点，分别录制 75/73 帧，见 `build/project-switch-tap-final-native/` 与 `build/switch-tap-final-native/`。主程序的自动打开文件设置已还原；拖动回归录制 66 帧，按住轨道 RGB 为 (45,212,79)。本次没有更改云考开关外观；用户要求将 SYLU 外观对齐此 Demo，另在 SYLU 仓库实施。

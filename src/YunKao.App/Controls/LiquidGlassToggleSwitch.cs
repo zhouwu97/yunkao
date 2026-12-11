@@ -21,6 +21,14 @@ public sealed partial class LiquidGlassToggleSwitch : Control
     public static readonly DependencyProperty IsOnProperty=DependencyProperty.Register(nameof(IsOn),typeof(bool),typeof(LiquidGlassToggleSwitch),new PropertyMetadata(false,OnIsOnChanged));
     public bool IsOn { get=>(bool)GetValue(IsOnProperty); set=>SetValue(IsOnProperty,value); }
     public event RoutedEventHandler? Toggled;
+    public static readonly DependencyProperty UseLensOpticsProperty = DependencyProperty.Register(
+        nameof(UseLensOptics), typeof(bool), typeof(LiquidGlassToggleSwitch), new PropertyMetadata(false, OnOpticsChanged));
+    public bool UseLensOptics { get => (bool)GetValue(UseLensOpticsProperty); set => SetValue(UseLensOpticsProperty, value); }
+    public static readonly DependencyProperty CompareOnlyProperty = DependencyProperty.Register(
+        nameof(CompareOnly), typeof(bool), typeof(LiquidGlassToggleSwitch), new PropertyMetadata(false, OnOpticsChanged));
+    public bool CompareOnly { get => (bool)GetValue(CompareOnlyProperty); set => SetValue(CompareOnlyProperty, value); }
+    private static void OnOpticsChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+        => ((LiquidGlassToggleSwitch)sender).ApplyMaterial();
     // The isolated preview renders the same control at native resolution.
     internal double PreviewScale { get; set; } = 1;
     private static void OnIsOnChanged(DependencyObject sender,DependencyPropertyChangedEventArgs args)
@@ -41,7 +49,8 @@ public sealed partial class LiquidGlassToggleSwitch : Control
     private LiquidGlassScene? _scene;
     private uint? _pointer;
     private long _lastTick;
-    private bool _animating, _keyHeld, _subscribed, _opticalReady;
+    private bool _animating, _keyHeld, _subscribed, _opticalReady, _replaying, _opticalGesture;
+    private double _lightX = .3, _lightY = .1;
 
     public LiquidGlassToggleSwitch()
     {
@@ -87,13 +96,18 @@ public sealed partial class LiquidGlassToggleSwitch : Control
         var p=e.GetCurrentPoint(_track);
         if (p.PointerDeviceType==Microsoft.UI.Input.PointerDeviceType.Mouse && !p.Properties.IsLeftButtonPressed) return;
         if (!CapturePointer(e.Pointer)) return;
-        Focus(FocusState.Pointer); _pointer=p.PointerId; _motion.Press(p.Position.X / PreviewScale);
+        Focus(FocusState.Pointer); _pointer=p.PointerId;
+        _opticalGesture = true;
+        _motion.Press(p.Position.X / PreviewScale, p.Position.Y / PreviewScale);
+        UpdateLight(e);
         EnsureRenderer(); Wake(); e.Handled=true;
     }
     protected override void OnPointerMoved(PointerRoutedEventArgs e)
     {
         if (_pointer!=e.Pointer.PointerId || _track is null) return;
-        _motion.Pull(e.GetCurrentPoint(_track).Position.X / PreviewScale); Wake(); e.Handled=true;
+        var point = e.GetCurrentPoint(_track).Position;
+        _motion.Pull(point.X / PreviewScale, point.Y / PreviewScale);
+        UpdateLight(e); Wake(); e.Handled=true;
     }
     protected override void OnPointerReleased(PointerRoutedEventArgs e)
     {
@@ -116,7 +130,7 @@ public sealed partial class LiquidGlassToggleSwitch : Control
     protected override void OnKeyUp(KeyRoutedEventArgs e) { _keyHeld=false; base.OnKeyUp(e); }
     private void Cancel()
     {
-        _pointer=null; _motion.Release(true); ReleasePointerCaptures(); Wake();
+        _pointer=null; _opticalGesture=false; _motion.Release(true); ReleasePointerCaptures(); Wake();
     }
     private void EnsureRenderer()
     {
@@ -128,10 +142,24 @@ public sealed partial class LiquidGlassToggleSwitch : Control
             _scene=scene;
             _renderer=new LiquidGlassRenderer(_glass,scene,12,materialReady: ready=>{_opticalReady=ready;Paint();},
                 switchTrack: _track, opticalScale: (float)PreviewScale);
-            _renderer.SetMaterial(new(new GlassCorners((float)(12 * PreviewScale)),0,(float)(8 * PreviewScale),1,
-                Color.FromArgb(255,255,255,255),.012f,true,(float)(10 * PreviewScale),.5f,0));
+            ApplyMaterial();
         }
         catch { DisposeRenderer(); }
+    }
+    private void ApplyMaterial()
+    {
+        _motion.Elastic = UseLensOptics;
+        _renderer?.SetMaterial(new(new GlassCorners((float)(12 * PreviewScale)), 0,
+            (UseLensOptics ? LiquidLensPreset.Refraction : 8) * (float)PreviewScale, 1,
+            Color.FromArgb(255, 255, 255, 255), .012f, true, (float)(10 * PreviewScale), .5f, 0,
+            CompareOnly: CompareOnly, LensOptics: UseLensOptics));
+    }
+    private void UpdateLight(PointerRoutedEventArgs args)
+    {
+        if (_thumb is null) return;
+        var point = args.GetCurrentPoint(_thumb).Position;
+        _lightX = Math.Clamp(point.X / Math.Max(1, _thumb.ActualWidth), 0, 1);
+        _lightY = Math.Clamp(point.Y / Math.Max(1, _thumb.ActualHeight), 0, 1);
     }
     private void Paint()
     {
@@ -145,23 +173,31 @@ public sealed partial class LiquidGlassToggleSwitch : Control
         double sx=MotionService.ReduceMotion?1:_motion.ScaleX, sy=MotionService.ReduceMotion?1:_motion.ScaleY;
         _pose.TranslateX=_motion.Position * PreviewScale; _pose.ScaleX=sx; _pose.ScaleY=sy;
         bool optical=_opticalReady && _renderer is {HasFailed:false} && !GlassSettings.IsSolid;
-        _glass.Opacity=optical?pressure:.001; _solid.Opacity=1-(optical?pressure:0);
-        _renderer?.SetInteraction(pressure,.3,.1);
+        double glass = MotionService.ReduceMotion ? 0
+            : Math.Clamp(pressure + (_opticalGesture ? _motion.Energy * 2 : 0), 0, 1);
+        _glass.Opacity=optical?glass:.001; _solid.Opacity=1-(optical?glass:0);
+        _renderer?.SetInteraction(pressure,_lightX,_lightY);
         double lift=Math.Sqrt(sx*sy), stretch=Math.Sqrt(sx/sy)-1;
         _renderer?.SetTrackColor(((SolidColorBrush)_fill.Background).Color);
-        _renderer?.SetJellyPose(stretch,0,lift,0,0,Math.Abs(sx-sy));
+        _renderer?.SetJellyPose(stretch,0,lift,_motion.BendX * PreviewScale,_motion.BendY * PreviewScale,_motion.Energy);
         Opacity=IsEnabled?1:.4;
     }
     internal async Task ReplayAsync()
     {
-        if (_pointer.HasValue) return;
-        bool start=IsOn;
-        _motion.Press(0); EnsureRenderer(); Wake(); await Task.Delay(360);
-        for (int i=1; i<=25; i++)
+        if (_pointer.HasValue || _replaying) return;
+        _replaying = true;
+        try
         {
-            _motion.Pull((start?-1:1)*LiquidToggleMotion.Travel*i/25); Wake(); await Task.Delay(16);
+            _opticalGesture = true;
+            _motion.Press(0, 22); EnsureRenderer();
+            IsOn = _motion.Release(); Wake();
+            while (IsLoaded && !_pointer.HasValue && _motion.Moving && !MotionService.ReduceMotion)
+                await Task.Delay(16);
         }
-        await Task.Delay(350); IsOn=_motion.Release(); Wake();
+        finally
+        {
+            _replaying = false;
+        }
     }
     private void Wake()
     {
@@ -173,6 +209,7 @@ public sealed partial class LiquidGlassToggleSwitch : Control
     private void OnFrame(object? sender,object args)
     {
         long now=Stopwatch.GetTimestamp(); _motion.Advance(Stopwatch.GetElapsedTime(_lastTick,now).TotalSeconds);_lastTick=now;
+        if (!_motion.Moving && !_motion.Held) _opticalGesture = false;
         Paint(); if(!_motion.Moving)Stop();
     }
     private void Stop() {if(_animating)CompositionTarget.Rendering-=OnFrame;_animating=false;}

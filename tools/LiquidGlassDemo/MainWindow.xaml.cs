@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private bool _dirty = true, _running, _saving, _capturePending;
     private readonly string? _captureDirectory;
     private LiquidGlassScene? _nativeScene;
+    private LiquidGlassToggleSwitch? _nativeToggle;
 
     public MainWindow()
     {
@@ -82,9 +83,11 @@ public sealed partial class MainWindow : Window
             Root.RowDefinitions.Add(new RowDefinition { Height = height });
         var header = new StackPanel { Spacing = 5 };
         header.Children.Add(new TextBlock { Text = "液态玻璃 · 独立实验", FontSize = 27 });
-        header.Children.Add(new TextBlock { Text = "左侧透镜演示移动折射；右侧应用卡片跟随拖动、拉伸，松手弹回。内部按钮和输入框保持正常。", TextWrapping = TextWrapping.Wrap, Opacity = .7 });
+        header.Children.Add(new TextBlock { Text = "左侧拖动透镜观察折射；右侧按钮按住变为同款玻璃透镜，松手恢复。卡片可拖动回弹，输入框保持正常。", TextWrapping = TextWrapping.Wrap, Opacity = .7 });
         Root.Children.Add(header);
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(Compare, "BlurOnly");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(Reduce, "ReduceMotion");
         var replay = new Button { Content = "自动演示" };
         replay.Click += OnReplay;
         toolbar.Children.Add(replay);
@@ -164,6 +167,10 @@ public sealed partial class MainWindow : Window
             Foreground = new SolidColorBrush(Rgb(239, 239, 248)) });
         var test = new Button { Content = "测试按钮 · 0", HorizontalAlignment = HorizontalAlignment.Stretch,
             Style = (Style)Application.Current.Resources["SecondaryButtonStyle"] };
+        test.Loaded += (_, _) =>
+        {
+            foreach (var surface in FindSurfaces(test)) surface.PressLens = true;
+        };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(test, "AnchoredButton");
         int clicks = 0;
         test.Click += (_, _) => test.Content = $"测试按钮 · {++clicks}";
@@ -176,6 +183,7 @@ public sealed partial class MainWindow : Window
             Foreground=new SolidColorBrush(Rgb(255,255,255)) });
         var toggle=new LiquidGlassToggleSwitch { HorizontalAlignment=HorizontalAlignment.Right,
             Style=(Style)Application.Current.Resources["LiquidGlassToggleStyle"] };
+        _nativeToggle = toggle;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(toggle,"GlassToggle");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle,"拖动开关");
         toggleRow.Children.Add(toggle); content.Children.Add(toggleRow);
@@ -222,7 +230,23 @@ public sealed partial class MainWindow : Window
         _dirty = true;
         if (Reduce.IsChecked == true) _motion.Snap(_target);
         YunKao.Services.MotionService.SetReduceMotion(Reduce.IsChecked == true);
+        foreach (var surface in FindSurfaces(Root))
+        {
+            surface.CompareOnly = Compare.IsChecked == true;
+            surface.BlurAmount = Frost.IsChecked == true ? 6 : .25;
+        }
+        if (_nativeToggle is not null) _nativeToggle.CompareOnly = Compare.IsChecked == true;
         Canvas.Invalidate();
+    }
+
+    private static IEnumerable<LiquidGlassSurface> FindSurfaces(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is LiquidGlassSurface surface) yield return surface;
+            foreach (var descendant in FindSurfaces(child)) yield return descendant;
+        }
     }
 
     private static Color Rgb(byte r, byte g, byte b) => Color.FromArgb(255, r, g, b);
@@ -366,7 +390,11 @@ public sealed partial class MainWindow : Window
         _lastTick = Stopwatch.GetTimestamp();
         _timer.Start();
     }
-    private void OnReplay(object sender, RoutedEventArgs args) => StartReplay();
+    private async void OnReplay(object sender, RoutedEventArgs args)
+    {
+        StartReplay();
+        if (_nativeToggle is not null) await _nativeToggle.ReplayAsync();
+    }
     private void StartReplay()
     {
         _pointer = null;

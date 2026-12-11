@@ -22,7 +22,7 @@ public sealed class MainWindow:Window
         root.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         var heading=new StackPanel{Spacing=7};
         heading.Children.Add(new TextBlock{Text="液态玻璃开关 · 按住放大",FontSize=28,Foreground=Brush(37,34,48)});
-        heading.Children.Add(new TextBlock{Text="按住时玻璃滑块变大；拖过中点才变色，松手缩回普通滑块。",FontSize=15,Foreground=Brush(98,92,110)});
+        heading.Children.Add(new TextBlock{Text="轻点：从原位置鼓起 → 平滑滑向另一端 → 到位后缩回。也可按住手动拖动。",FontSize=15,Foreground=Brush(98,92,110)});
         root.Children.Add(heading);
         var replay=new Button{Content="自动演示",HorizontalAlignment=HorizontalAlignment.Left};
         replay.Click+=async(_,_)=>
@@ -65,7 +65,7 @@ public sealed class MainWindow:Window
         enlarged.HorizontalAlignment=HorizontalAlignment.Center;
         Grid.SetRow(enlarged,1);preview.Children.Add(enlarged);
         Grid.SetRow(preview,2);body.Children.Add(preview);
-        var hint=new TextBlock{Text="按住放大  →  过中点变色  →  松手恢复",FontSize=13,Foreground=ink,Opacity=.65,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,18,0,0)};
+        var hint=new TextBlock{Text="原端鼓起  →  过中点变色  →  另一端松开回弹",FontSize=13,Foreground=ink,Opacity=.65,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,18,0,0)};
         Grid.SetRow(hint,3);body.Children.Add(hint);host.Children.Add(body);
         return host;
     }
