@@ -16,6 +16,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from modules.exporter import (  # noqa: E402
     export_to_docx,
+    export_to_html,
     export_to_markdown,
     export_to_pdf,
     export_to_txt,
@@ -118,6 +119,8 @@ def _export(params, runtime, cancel_event, request_id):
             watermark=watermark,
             include_answers=include_answers,
         )
+    elif export_format == "html":
+        export_to_html(questions, file_path, progress, include_answers=include_answers)
     elif export_format in {"md", "markdown"}:
         export_to_markdown(questions, file_path, include_answers=include_answers)
     elif export_format == "txt":

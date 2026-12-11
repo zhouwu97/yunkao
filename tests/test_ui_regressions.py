@@ -487,6 +487,207 @@ class UiRegressionTests(unittest.TestCase):
         self.assertIn("置信度 0.86", ai_answer)
         self.assertEqual(ai_analysis.count("AI生成"), 1)
 
+    def test_html_export_renders_math_cleans_answer_and_supports_practice(self):
+        from modules.exporter import build_export_html
+
+        svg = "data:image/svg+xml;charset=utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E"
+        questions = [
+            {
+                "title": f"已知![img]<{svg}|align:-5px|w:32px|h:20px>，求解。",
+                "question_type": "计算题",
+                "options": [],
+                "answer": "答案：(1)   结果为 2      (3分)",
+                "answer_source": "ai",
+                "answer_confidence": 0.9,
+            },
+            {
+                "title": "下列正确的是<script>",
+                "question_type": "单选题",
+                "options": ["A. 甲", "B. 乙", "C. 丙", "D. 丁"],
+                "answer": "A",
+            },
+        ]
+
+        html_text = build_export_html(questions, include_answers=True)
+        self.assertIn('class="math"', html_text)
+        self.assertIn("width:2.000em", html_text)
+        self.assertIn("vertical-align:-0.312em", html_text)
+        self.assertNotIn("答案：(1)", html_text)
+        self.assertIn('<span class="score">3 分</span>', html_text)
+        self.assertIn("下列正确的是&lt;script&gt;", html_text)
+        self.assertIn("opts cols-4", html_text)
+        self.assertIn("AI 生成 · 置信度 90%", html_text)
+        self.assertIn('<body class="mode-answer">', html_text)
+
+        practice = build_export_html(questions, include_answers=False)
+        self.assertIn('<body class="mode-practice">', practice)
+        self.assertIn("--lines:8", practice)
+        self.assertIn("参考答案与解析", practice)
+
+    def test_html_export_handles_choice_judgment_fill_and_section_order(self):
+        from modules.exporter import build_export_html
+
+        questions = [
+            {"title": "简述作用。", "question_type": "简答题", "options": [], "answer": "略"},
+            {"title": "f0=______，B=______。", "question_type": "填空题", "options": [],
+             "answer": "31.8MHz；318KHz"},
+            {"title": "LC 回路谐振时呈纯阻性。", "question_type": "判断题",
+             "options": ["A. 对", "B. 错"], "answer": "对"},
+            {"title": "以下属于非线性电路功能的有（    ）。", "question_type": "多选题",
+             "options": ["A. 调幅", "B. 检波", "C. 线性放大"], "answer": "AB"},
+            {"title": "无答案题（  ）", "question_type": "单选题", "options": ["A. 甲", "B. 乙"], "answer": ""},
+            {"title": "看图![img]<images/a.png>", "question_type": "单选题", "options": ["A. 1", "B. 2"], "answer": "A"},
+        ]
+        html_text = build_export_html(questions, image_cache={"images/a.png": None})
+        order = [html_text.index(f'<span class="sec-name">{name}</span>') for name in ("单选题", "多选题", "判断题", "填空题", "简答题")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('<span class="fill">31.8MHz</span>', html_text)
+        self.assertIn('<span class="fill">318KHz</span>', html_text)
+        self.assertIn('（<span class="fill">AB</span>）', html_text)
+        self.assertIn('（<span class="fill">√</span>）', html_text)
+        self.assertEqual(html_text.count('<li class="correct">'), 4)
+        self.assertIn("暂无答案", html_text)
+        self.assertIn("图片加载失败", html_text)
+        # 选择、判断、带横线的填空不出作答区，简答题才有
+        self.assertEqual(html_text.count('class="work"'), 1)
+        # 练习版打印时，屏幕上展开过的答案也必须隐藏
+        print_css = html_text[html_text.index("@media print"):]
+        self.assertIn("body.mode-practice .q.open .fill { visibility:hidden; }", print_css)
+        self.assertIn("body.mode-practice .q.open .opts li.correct::after { content:none; }", print_css)
+
+    def test_html_export_keeps_code_indent_numbered_blanks_and_labelled_answers(self):
+        from modules.exporter import build_export_html
+
+        questions = [
+            {"title": "输出结果是（ ）。\ndef f(n):\n    if n <= 1:\n        return 1\n    return n * f(n - 1)",
+             "question_type": "单选题", "options": ["A. 24", "B. 120"], "answer": "B"},
+            {"title": "Learning is like ___1___ a house with a strong ___2___.", "question_type": "完形填空",
+             "options": [], "answer": "building；foundation"},
+            {"title": "加速度大小为（    ）。", "question_type": "单选题",
+             "options": ["A. g sinθ", "B. g cosθ"], "answer": "A. g sinθ"},
+            {"title": "极小值点 x = ____，拐点为 ____。", "question_type": "填空题", "options": [], "answer": "1  (0,0)"},
+            {"title": "离散系统差分方程为2y(n)+y(n-1)=x(n)，求H(z)。", "question_type": "计算题", "options": [],
+             "answer": "(1)    H(z) = 1/(2+z^-1)      (3分)"},
+        ]
+        html_text = build_export_html(questions)
+        self.assertIn('<span class="code">def f(n):\n    if n &lt;= 1:\n        return 1', html_text)
+        self.assertIn('<sup class="bno">1</sup>', html_text)
+        self.assertIn('<span class="fill">foundation</span>', html_text)
+        self.assertIn('（<span class="fill">A</span>）', html_text)
+        self.assertIn('<li class="correct">A. g sinθ</li>', html_text)
+        self.assertIn('<span class="fill">(0,0)</span>', html_text)
+        # 普通文字里网页排版留下的长空格仍然压缩，不会被误判成代码
+        self.assertIn("(1) H(z) = 1/(2+z^-1)", html_text)
+        self.assertNotIn('class="cover"><div class="kicker"', html_text)
+
+    def test_print_watermark_overlays_content_and_locked_target_fails_fast(self):
+        import stat
+        from modules import exporter
+
+        html_text = exporter.build_export_html([{"title": "题", "question_type": "单选题", "options": [], "answer": "A"}])
+        print_css = html_text[html_text.index("@media print"):]
+        self.assertIn(".wm { display:block; position:fixed; inset:0; z-index:50;", print_css)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = os.path.join(temp_dir, "locked.pdf")
+            open(target, "wb").close()
+            os.chmod(target, stat.S_IREAD)
+            try:
+                with patch.object(exporter, "export_to_html") as html_export, \
+                        patch.object(exporter, "_convert_docx_with_office") as office:
+                    with self.assertRaisesRegex(RuntimeError, "请先在其他软件中关闭"):
+                        exporter.export_to_pdf([], target)
+                html_export.assert_not_called()
+                office.assert_not_called()
+            finally:
+                os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+
+    def test_ai_answers_are_aligned_with_original_format_on_export(self):
+        from modules.answer_format import normalize_answer
+        from modules.exporter import build_export_html
+
+        cases = [
+            ({"question_type": "单选题", "options": ["A. g sinθ", "B. g cosθ"]}, "答案：A. g sinθ", "A"),
+            ({"question_type": "多选题", "options": ["A. 甲", "B. 乙", "C. 丙", "D. 丁"]}, "A、C、D", "ACD"),
+            ({"question_type": "判断题", "options": ["A. 对", "B. 错"]}, "错误", "错"),
+            ({"question_type": "判断题", "options": ["A. 对", "B. 错"]}, "B", "错"),
+            ({"question_type": "填空题", "options": []}, "0.5; 0.25", "0.5；0.25"),
+            ({"question_type": "填空题", "options": []}, "(1) 消去 (2) 乙烯", "消去；乙烯"),
+            ({"question_type": "计算题", "options": []}, "答案：f0=465kHz", "f0=465kHz"),
+        ]
+        for question, raw, expected in cases:
+            self.assertEqual(normalize_answer(question, raw), expected, raw)
+
+        questions = [
+            {"title": "下列属于矢量的是（ ）", "question_type": "多选题", "options": ["A. 速度", "B. 功", "C. 动量"],
+             "answer": "A. 速度；C. 动量", "answer_source": "ai", "answer_confidence": 0.74},
+            {"title": "工作频率 ____，带宽 ____。", "question_type": "填空题", "options": [],
+             "answer": "(1) 31.8MHz (2) 318KHz", "answer_source": "ai", "answer_confidence": 0.6},
+            {"title": "苯分子键长相等。（ ）", "question_type": "判断题", "options": ["√", "×"], "answer": "√"},
+            # 平台原始答案不改动
+            {"title": "原题", "question_type": "单选题", "options": ["A. 甲", "B. 乙"], "answer": "答案：A. 甲"},
+        ]
+        html_text = build_export_html(questions)
+        self.assertIn("（<span class=\"fill\">AC</span>）", html_text)
+        self.assertIn('<span class="fill">31.8MHz</span>', html_text)
+        self.assertIn('<span class="fill">318KHz</span>', html_text)
+        self.assertEqual(html_text.count('class="ai-note"'), 2)
+        self.assertIn('<li class="correct symbol">√</li>', html_text)
+        self.assertEqual(questions[0]["answer"], "A. 速度；C. 动量")
+
+    def test_pdf_browser_override_and_missing_browser(self):
+        from modules import exporter
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fake = os.path.join(temp_dir, "msedge.exe")
+            open(fake, "wb").close()
+            with patch.dict(os.environ, {"YUNKAO_PDF_BROWSER": fake}):
+                self.assertEqual(exporter.find_pdf_browser(), fake)
+            with patch.dict(os.environ, {"YUNKAO_PDF_BROWSER": os.path.join(temp_dir, "none.exe")}):
+                self.assertIsNone(exporter.find_pdf_browser())
+                with self.assertRaisesRegex(RuntimeError, "未找到 Microsoft Edge"):
+                    exporter.export_to_pdf([], os.path.join(temp_dir, "x.pdf"), engine="browser")
+
+    def test_pdf_auto_engine_falls_back_to_office_when_browser_fails(self):
+        from modules import exporter
+
+        questions = [{"title": "题目", "question_type": "计算题", "options": [], "answer": "1"}]
+        with tempfile.TemporaryDirectory() as temp_dir, \
+                patch.object(exporter, "find_pdf_browser", return_value="edge.exe"), \
+                patch.object(exporter, "_browser_print_to_pdf", side_effect=RuntimeError("boom")), \
+                patch.object(exporter, "fetch_remote_images", return_value={}), \
+                patch.object(exporter, "_convert_docx_with_office") as office, \
+                patch.object(exporter, "_protect_pdf") as protect:
+            exporter.export_to_pdf(questions, os.path.join(temp_dir, "out.pdf"))
+        office.assert_called_once()
+        protect.assert_called_once()
+        self.assertIsNotNone(protect.call_args.args[2])  # Office 路线补 PyMuPDF 水印
+
+    def test_pdf_browser_engine_produces_protected_pdf(self):
+        from modules import exporter
+
+        if not exporter.find_pdf_browser():
+            self.skipTest("未安装 Edge/Chrome")
+        import fitz
+
+        questions = [
+            {"title": "求卷积", "question_type": "计算题", "options": [], "answer": "答案：结果 (3分)"},
+            {"title": "下列正确的是", "question_type": "单选题", "options": ["A. 甲", "B. 乙"], "answer": "A"},
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "out.pdf")
+            exporter.export_to_pdf(questions, path, include_answers=False, engine="browser")
+            doc = fitz.open(path)
+            try:
+                text = "".join(page.get_text() for page in doc)
+                self.assertTrue(doc.needs_pass or doc.metadata.get("encryption"))
+                self.assertFalse(doc.permissions & fitz.PDF_PERM_MODIFY)
+                self.assertTrue(doc.permissions & fitz.PDF_PERM_PRINT)
+            finally:
+                doc.close()
+        self.assertIn("求卷积", text)
+        self.assertIn("参考答案与解析", text)
+
     def test_practice_export_hides_answers_and_uses_compact_spacing(self):
         from docx import Document
 
@@ -529,7 +730,12 @@ class UiRegressionTests(unittest.TestCase):
             with open(txt_path, "r", encoding="utf-8") as handle:
                 txt_text = handle.read()
 
-        for exported_text in (docx_text, markdown_text, txt_text):
+        # 标准版式的练习版 Word 在末尾附「参考答案与解析」，正文里仍不能出现答案
+        docx_body, _, docx_key = docx_text.partition("参考答案与解析")
+        self.assertIn("验证软件质量", docx_key)
+        self.assertIn("因为甲正确", docx_key)
+
+        for exported_text in (docx_body, markdown_text, txt_text):
             self.assertNotIn("因为甲正确", exported_text)
             self.assertNotIn("验证软件质量", exported_text)
             self.assertNotIn("围绕验证展开", exported_text)

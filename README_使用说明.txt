@@ -1,4 +1,4 @@
-融智云考桌面版 2.1.3
+融智云考桌面版 2.2.0
 
 开始使用
 
@@ -11,7 +11,7 @@
 运行条件
 
 内置网页需要 Microsoft Edge WebView2 Evergreen Runtime。
-PDF 导出需要本机安装可用的 Word 或 WPS。没有这些组件时，可先导出 DOCX、Markdown 或 TXT。
+PDF 导出使用系统自带的 Edge（或 Chrome）排版，找不到时退回 Word 或 WPS。覆盖导出前请先关闭正在查看的同名 PDF。
 本包附带 .NET 运行库和 Python Worker，无需另装 Python。
 
 常用操作

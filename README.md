@@ -1,8 +1,8 @@
 # 融智云考桌面版
 
-把云考练习页中的题目保存到本机，再导出成 PDF、Word、Markdown 或 TXT。当前版本为 **2.1.3**，界面使用 WinUI 3，题目解析和文档导出由随程序附带的 Python Worker 完成。
+把云考练习页中的题目保存到本机，再导出成 PDF、Word、Markdown 或 TXT。当前版本为 **2.2.0**（预发布），界面使用 WinUI 3，题目解析和文档导出由随程序附带的 Python Worker 完成。
 
-本版修复设置页开关连续点击、重新按下和越界反拖的动画衔接，液态玻璃材质沿用 v2.1.2。完整更新见 [v2.1.3 发布说明](docs/releases/v2.1.3.md)。
+本版重做 PDF 导出：改用浏览器排版，公式、图片、代码和分页更接近原题；按题型排版，练习版附参考答案；AI 补全的答案按原始格式整理。完整更新见 [v2.2.0 预发布说明](docs/releases/v2.2.0-beta.1.md)。
 
 ## 怎么用
 
@@ -20,7 +20,7 @@
 
 - Windows x64，最低目标版本为 Windows 10 1809，推荐 Windows 11。
 - Microsoft Edge WebView2 Evergreen Runtime，用于内置网页。
-- **导出 PDF 需要可用的桌面版 Word 或 WPS。** 当前导出方式先生成 DOCX，再调用本机 Office 组件转成 PDF。没有这些组件时，可以使用 DOCX、Markdown 或 TXT。
+- **导出 PDF 使用系统自带的 Microsoft Edge（或 Google Chrome）排版。** 程序在后台把题库排成网页再打印成 PDF，公式、图片和分页效果与网页预览一致；找不到浏览器时会退回本机 Word 或 WPS。导出前请先关闭正在查看的同名 PDF。
 
 打包版本自带 .NET 运行库和 Worker，使用时无需另装 Python。题目中的图片会随导出处理，但复杂公式、图片和长表格的分页仍建议检查一下。
 

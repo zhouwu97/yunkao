@@ -1,6 +1,8 @@
 import json
 import random
 import re
+
+from modules.answer_format import normalize_answer
 import time
 import requests
 
@@ -254,7 +256,7 @@ def infer_answer_with_ai(question, config, jwt_token=None):
     result = _extract_json(content)
     usage = _normalize_usage(data.get("usage"))
 
-    answer = str(result.get("answer", "")).strip()
+    answer = normalize_answer(question, str(result.get("answer", "")).strip())
     analysis = str(result.get("analysis", "")).strip()
 
     try:

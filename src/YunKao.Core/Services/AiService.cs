@@ -112,7 +112,16 @@ public sealed class AiService(HttpClient httpClient)
 
                 string responseText = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(responseText);
-                return ParseResponse(document.RootElement);
+                AiResult parsed = ParseResponse(document.RootElement);
+                return new AiResult
+                {
+                    Answer = AiAnswerFormatter.Normalize(question, parsed.Answer),
+                    Analysis = parsed.Analysis,
+                    Confidence = parsed.Confidence,
+                    PromptTokens = parsed.PromptTokens,
+                    CompletionTokens = parsed.CompletionTokens,
+                    TotalTokens = parsed.TotalTokens,
+                };
             }
         }
     }
@@ -311,7 +320,12 @@ public sealed class AiService(HttpClient httpClient)
     private static object BuildPayload(Question question, AiRequestConfiguration configuration)
     {
         string options = question.Options.Count > 0 ? string.Join(Environment.NewLine, question.Options) : "无选项";
-        string prompt = "你是一个严格的考试题答案补全助手。只返回 JSON。"
+        string prompt = "你是一个严格的考试题答案补全助手。只返回 JSON："
+            + "{\"answer\":\"答案\",\"analysis\":\"简短解析\",\"confidence\":0.0}。"
+            + Environment.NewLine
+            + "answer 格式与题库原始答案一致：单选题只写选项字母如 B；多选题只写字母如 ABD；"
+            + "判断题只写 对 或 错；填空题按空的顺序写，多个空用中文分号；分隔；"
+            + "简答、计算等题写简洁标准答案，不要加“答案：”前缀。把握不足时降低 confidence。"
             + Environment.NewLine
             + $"题型：{question.QuestionType}{Environment.NewLine}题干：{question.Title}{Environment.NewLine}"
             + $"选项：{Environment.NewLine}{options}{Environment.NewLine}现有解析：{question.Analysis}";
