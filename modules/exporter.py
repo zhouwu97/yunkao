@@ -684,12 +684,22 @@ PDF_BROWSER_TIMEOUT = 180
 
 
 def find_pdf_browser():
-    """返回可用于无头打印的 Edge/Chrome 路径；可用 YUNKAO_PDF_BROWSER 覆盖。"""
+    """返回第一个可用于无头打印的 Edge/Chrome 路径；可用 YUNKAO_PDF_BROWSER 覆盖。"""
+    browsers = find_pdf_browsers()
+    return browsers[0] if browsers else None
+
+
+def find_pdf_browsers():
+    """按 Edge → Chrome 的顺序返回本机所有可用于无头打印的浏览器。
+
+    Edge 后台下好更新、等待重启替换时（目录里有 new_msedge.exe），msedge.exe 会直接退出而不打印，
+    所以要能依次换下一个浏览器。设置 YUNKAO_PDF_BROWSER 时只用它。
+    """
     import shutil
 
     override = os.environ.get(PDF_BROWSER_ENV, "").strip().strip('"')
     if override:
-        return override if os.path.isfile(override) else None
+        return [override] if os.path.isfile(override) else []
 
     candidates = []
     for base in (
@@ -703,14 +713,16 @@ def find_pdf_browser():
             os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
             os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"),
         ]
+    found = []
     for path in candidates:
-        if os.path.isfile(path):
-            return path
+        if os.path.isfile(path) and path not in found:
+            found.append(path)
     for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
+        path = shutil.which(name)
+        if path and os.path.normcase(path) not in {os.path.normcase(f) for f in found}:
+            found.append(path)
+    # Edge 优先，其次 Chrome，同类按上面的目录顺序
+    return sorted(found, key=lambda path: 0 if "edge" in path.lower() else 1)
 
 
 def _browser_print_to_pdf(browser, html_path, pdf_path, work_dir, timeout=PDF_BROWSER_TIMEOUT):
@@ -718,7 +730,9 @@ def _browser_print_to_pdf(browser, html_path, pdf_path, work_dir, timeout=PDF_BR
     import pathlib
     import subprocess
 
-    profile_dir = os.path.join(work_dir, "browser-profile")
+    # 每个浏览器用自己的临时配置目录：Edge 失败后留下的目录会让 Chrome 也打印失败
+    name = os.path.splitext(os.path.basename(browser))[0].lower() or "browser"
+    profile_dir = os.path.join(work_dir, f"browser-profile-{name}")
     os.makedirs(profile_dir, exist_ok=True)
     command = [
         browser,
@@ -933,24 +947,36 @@ def export_to_pdf(questions, file_path, progress_callback=None, include_answers=
             pass
 
     use_browser = engine in ("auto", "browser") and layout != "original"
-    browser = find_pdf_browser() if use_browser else None
-    if engine == "browser" and not browser:
+    browsers = find_pdf_browsers() if use_browser else []
+    if engine == "browser" and not browsers:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise RuntimeError("PDF 转换失败: 未找到 Microsoft Edge 或 Google Chrome")
 
     try:
-        if browser:
+        if browsers:
             temp_html = os.path.join(temp_dir, "source.html")
             temp_pdf = os.path.join(temp_dir, "browser.pdf")
+            printed, last_error = False, None
             try:
                 export_to_html(questions, temp_html, progress_callback, include_answers=include_answers)
                 if progress_callback:
                     progress_callback(total, total, "正在排版并生成 PDF...")
-                _browser_print_to_pdf(browser, temp_html, temp_pdf, temp_dir)
-            except Exception as browser_err:
+            except Exception as html_err:
+                last_error = html_err
+            else:
+                # 一个浏览器打不出来（例如 Edge 正等待更新重启）就换下一个
+                for browser in browsers:
+                    try:
+                        _browser_print_to_pdf(browser, temp_html, temp_pdf, temp_dir)
+                        printed = True
+                        break
+                    except Exception as browser_err:
+                        last_error = browser_err
+                        print(f"Browser PDF failed with {os.path.basename(browser)}: {browser_err}", file=sys.stderr)
+            if not printed:
                 if engine == "browser":
-                    raise
-                print(f"Browser PDF failed, falling back to Office: {browser_err}", file=sys.stderr)
+                    raise last_error
+                print(f"Browser PDF failed, falling back to Office: {last_error}", file=sys.stderr)
                 if progress_callback:
                     progress_callback(total, total, "浏览器生成失败，改用 Office 引擎...")
             else:

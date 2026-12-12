@@ -1,95 +1,174 @@
+<div align="center">
+
+<img src="src/YunKao.App/Assets/AppIcon.png" width="96" alt="融智云考图标">
+
 # 融智云考桌面版
 
-把云考练习页中的题目保存到本机，再导出成 PDF、Word、Markdown 或 TXT。当前版本为 **2.2.0**（预发布），界面使用 WinUI 3，题目解析和文档导出由随程序附带的 Python Worker 完成。
+把云考上的练习题存到本机，导出成能直接打印的 PDF 或 Word。
 
-本版重做 PDF 导出：改用浏览器排版，公式、图片、代码和分页更接近原题；按题型排版，练习版附参考答案；AI 补全的答案按原始格式整理。完整更新见 [v2.2.0 预发布说明](docs/releases/v2.2.0-beta.3.md)。
+[![预发布](https://img.shields.io/github/v/release/zhouwu97/yunkao?include_prereleases&label=%E9%A2%84%E5%8F%91%E5%B8%83&color=7c5cff)](https://github.com/zhouwu97/yunkao/releases)
+[![稳定版](https://img.shields.io/github/v/release/zhouwu97/yunkao?label=%E7%A8%B3%E5%AE%9A%E7%89%88&color=2f5bd3)](https://github.com/zhouwu97/yunkao/releases/latest)
+![平台](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4)
+
+[下载](https://github.com/zhouwu97/yunkao/releases) · [怎么用](#怎么用) · [常见问题](#常见问题) · [更新记录](docs/releases)
+
+<img src="docs/images/app-history.png" width="820" alt="历史记录页">
+
+</div>
+
+## 功能
+
+- 软件里自带云考网页。登录后打开一套练习题，点“开始提取”，它会一题一题保存并自动翻页，中途可以暂停或停止。
+- 导出 PDF、Word、Markdown、TXT。PDF 按试卷排版：选择题答案填在括号里，填空题答案写在横线上，公式、图片和代码缩进照原题保留。
+- 勾选“练习版”会把答案和解析挪到最后，计算题、简答题留出作答区，适合打印出来做。
+- 有些题没有答案，可以在设置里填自己的 AI 接口让它补上。补出来的答案会标明是 AI 给的，格式和原题答案一致。默认不开。
+- 每次提取的题目都会存进历史记录，以后可以接着提取，或者重新导出。
+
+## 导出效果
+
+答案版：
+
+<p align="center"><img src="docs/images/pdf-answer.png" width="900" alt="答案版 PDF"></p>
+
+练习版（左边是题目和作答区，右边是末尾的参考答案）：
+
+<p align="center"><img src="docs/images/pdf-practice.png" width="720" alt="练习版 PDF"></p>
+
+<sub>图里的题目是测试用的演示数据。</sub>
 
 ## 怎么用
 
-使用打包版本时，解压整个文件夹，运行 `YunKao.App.exe`。不要只复制这个 EXE，程序还需要同目录的运行库、`worker` 和 `Scripts`。
+1. 在 [Releases](https://github.com/zhouwu97/yunkao/releases) 下载 `yunkao-desktop-…-windows-x64.zip`，整个解压到一个文件夹，运行里面的 `YunKao.App.exe`。别只把 exe 拷出来，它要用同目录下的其他文件。
+2. 在工作台的网页里登录云考（学校代码是 `u101441`），进到某一套练习题，点左边任务卡上的“开始提取”。
+3. 提取过程中或结束后点“PDF”或“DOCX”导出；Markdown 和 TXT 在“更多”里。要不带答案的版本就勾上“练习版”。
 
-1. 在工作台打开的云考学生练习页完成登录，再进入具体的练习题。学校代码目前固定为 `u101441`。
-2. 在左侧任务卡点击 **开始提取**。窄窗口中点击带题目数量的任务按钮展开任务卡。程序会保存当前题目并切换到下一题。
-3. 需要中途离开时，可以暂停；点击停止后，已经保存的题目仍然可以导出。重新进入练习页点击“继续提取”会保留原有题目。任务菜单中的“新建提取任务”和“移出工作台”会先保存历史，原题目可从历史页恢复。切换到设置或历史页也会保留当前任务。
-4. 在任务卡选择 PDF、DOCX，或在“更多”中选择 Markdown、TXT。“导出题库”主按钮使用设置中的默认格式。勾选“练习版”后，导出的文件隐藏答案和解析。导出成功后，提示条会显示文件位置，并提供“打开文件夹”入口。
-5. 在历史记录按课程名称或题库链接搜索并恢复任务。在导出记录按文件名、路径或格式搜索，打开文件或根据题库快照重新导出。两个页面都支持 Ctrl+F 定位搜索框。
+<details>
+<summary>其他说明</summary>
 
-登录页未加载、登录失效或翻页异常时，先看工作台提示。窄窗口的任务弹出层可以按 `Esc` 关闭；浏览器支持 `Ctrl+L` 编辑地址、`Ctrl+R` / `F5` 刷新、`Alt+←` / `Alt+→` 后退和前进。
+- 暂停后可以继续；停止后已经存下的题目照样能导出。重新进到练习页点“继续提取”，会接着上次的位置。
+- 切到设置、历史页不会打断提取。“新建提取任务”和“移出工作台”会先把当前的题目存进历史。
+- 历史记录能按课程名或题库链接搜，导出记录能按文件名、路径或格式搜，两页都可以按 `Ctrl+F`。
+- 内置网页的快捷键：`Ctrl+L` 改地址，`Ctrl+R` / `F5` 刷新，`Alt+←` / `Alt+→` 后退、前进。
+- 设置里能换主题、窗口材质和透明度，也能关掉动画。
 
-## 运行需要什么
+</details>
 
-- Windows x64，最低目标版本为 Windows 10 1809，推荐 Windows 11。
-- Microsoft Edge WebView2 Evergreen Runtime，用于内置网页。
-- **导出 PDF 使用系统自带的 Microsoft Edge（或 Google Chrome）排版。** 程序在后台把题库排成网页再打印成 PDF，公式、图片和分页效果与网页预览一致；找不到浏览器时会退回本机 Word 或 WPS。导出前请先关闭正在查看的同名 PDF。
+<p align="center"><img src="docs/images/app-settings.png" width="720" alt="设置页"></p>
 
-打包版本自带 .NET 运行库和 Worker，使用时无需另装 Python。题目中的图片会随导出处理，但复杂公式、图片和长表格的分页仍建议检查一下。
+## 运行环境
 
-## 账号、数据和 AI
+- Windows 10 1809 及以上的 x64 系统，推荐 Windows 11。
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)（Windows 11 已自带），用于内置网页。
+- 发布包里已经带了 .NET 运行库和 Python Worker，不用另装 Python。
 
-云考账号可以在设置中保存。勾选记住密码后，密码写入 Windows Credential Manager，应用只在允许的云考页面自动填写；登录时仍会提交给云考网站。API Key 也存放在系统凭据库，普通配置文件不保存这两类密钥。
+## 常见问题
 
-| 内容 | 默认位置 |
+<details>
+<summary>导出 PDF 要装 Office 吗？</summary>
+
+不需要。程序先把题目排成网页，再让电脑上的 Edge 或 Chrome 在后台打印成 PDF。Edge 刚下完更新、还没重启时打印会失败，这时会改用 Chrome；两个都用不了才会去调 Word 或 WPS。
+
+</details>
+
+<details>
+<summary>导出时提示“无法覆盖已存在的文件”</summary>
+
+同名的 PDF 还开在 WPS 或浏览器里。关掉再导出，或者换个文件名。
+
+</details>
+
+<details>
+<summary>提取停住了，提示“等待下一题超时”</summary>
+
+翻页后 10 秒还没看到下一题，程序会先停下来，免得漏题。一般是网慢，等网页把题目显示出来再点“继续提取”就行。
+
+</details>
+
+<details>
+<summary>AI 补答案会把题目发出去吗？</summary>
+
+默认是关着的。打开并填好接口后，只有缺答案的题会发到你填的那个地址；如果允许识图，题目里的图片也会发过去。AI 给的答案不一定对，导出时会标上“AI 生成”，用之前自己看一眼。
+
+</details>
+
+<details>
+<summary>账号密码和题目存在哪？</summary>
+
+勾了“记住密码”的话，密码和 API Key 存在 Windows 凭据管理器里，只会填进云考的登录页，不会写进配置文件、导出文件或日志。
+
+| 内容 | 位置 |
 | --- | --- |
-| 账号名称、导出与外观设置 | `%APPDATA%\YunKaoDesktop\settings.json` |
-| 提取历史与题目快照 | `%LOCALAPPDATA%\YunKaoDesktop\yunkao.db` |
-| 导出文件 | 系统文档目录，或设置中指定的目录 |
+| 账号名、导出和外观设置 | `%APPDATA%\YunKaoDesktop\settings.json` |
+| 提取历史和题目 | `%LOCALAPPDATA%\YunKaoDesktop\yunkao.db` |
+| 导出的文件 | “文档”文件夹，或者你在设置里指定的位置 |
 
-AI 补全默认关闭。开启并配置服务商后，缺少答案的题目会发送到你填写的 API 地址；允许图片识别时，也会处理题目图片。AI 结果会标注来源和置信度，答案需要自行核对。
+程序需要联网访问云考网站和题目图片，开了 AI 的话还会访问 AI 接口。题目和设置都只存在本机。
 
-程序会访问云考网站、题目图片地址，以及你启用的 AI 接口。题库与配置主要保存在本地，这不等于程序完全离线。导出文件带有免费获取的提示，请勿倒卖。
+</details>
 
-## 从源码运行
+## 声明
 
-需要 .NET SDK **10.0.400**（见 `global.json`）、Python **3.11+** 和 WebView2 Runtime。在仓库根目录执行：
+这个软件是免费的，导出的文件上也印了“免费获取、请勿倒卖”。如果你是花钱买的，去退款吧。只在 GitHub [zhouwu97/yunkao](https://github.com/zhouwu97/yunkao) 发布。
+
+---
+
+## 开发
+
+<details>
+<summary>从源码运行</summary>
+
+需要 .NET SDK 10.0.400（见 `global.json`）、Python 3.11+ 和 WebView2 Runtime。在仓库根目录执行：
 
 ```powershell
 python -m pip install -r requirements.txt
-
 dotnet restore YunKao.sln
 dotnet run --project src/YunKao.App/YunKao.App.csproj -c Debug -p:Platform=x64
 ```
 
-没有打包 Worker 时，应用会使用 `python worker/worker_main.py`。也可以先构建 Worker：
+没打包 Worker 的话，应用会直接用 `python worker/worker_main.py`。也可以先把 Worker 打包：
 
 ```powershell
 python -m pip install pyinstaller
 powershell -ExecutionPolicy Bypass -File tools/build-worker.ps1 -PackageForApp -OneFile
 ```
 
-正式桌面入口是 `src/YunKao.App`；根目录的 `main.py` 和 `ui/` 是保留的旧版 PySide6 界面。
+桌面程序在 `src/YunKao.App`。根目录的 `main.py` 和 `ui/` 是以前的 PySide6 版本，留着没删。
 
-液态玻璃独立演示：运行 `.\tools\run-glass-demo.ps1`，左侧观察移动透镜，右侧卡片与正文小幅跟手、松手回原位；开关保留饱和绿色，按住时呈现玻璃透镜，快速拖动、反向和松手会产生连续拉伸与回摆。主程序设置页六个开关共用这套动效与样式。加 `-Capture` 保存移动透镜七阶段及卡片、按钮各六阶段的 GPU 帧和状态数据。实现与验证记录见 [liquid-glass-study.md](liquid-glass-study.md)。
+</details>
 
-## 测试与打包
+<details>
+<summary>测试和打包</summary>
 
 ```powershell
 python -m pip install pytest
-
 dotnet test src/YunKao.Tests/YunKao.Tests.csproj --configuration Debug
 python -m pytest tests -q
 node --test tests/bridge.test.js
 ```
 
-最后一项需要 Node.js。测试包含任务状态、配置、历史、Worker 协议、题目解析和网页桥接。测试夹具不能替代登录真实网站后的操作检查。
+最后一条要装 Node.js。这些测试用的是本地样例，改了提取逻辑最好还是登录真实网站试一遍。
 
-生成 Windows 发布包：
+打发布包（要在 PowerShell 里跑，Git Bash 的 `tar` 处理不了盘符路径）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build_unified_bundle.ps1
 ```
 
-脚本读取根目录 `VERSION`，运行回归测试，构建 Worker 和 WinUI 应用，检查必需文件与校验值，再生成 `dist/yunkao-desktop-v<版本号>-windows-x64.zip`。打包前需安装上面的 Python 依赖、pytest 和 PyInstaller。
+脚本按根目录的 `VERSION` 定版本号，跑测试、构建 Worker 和界面，再用打好的 Worker 把各种格式都导出一遍，最后生成 `dist/yunkao-desktop-v<版本号>-windows-x64.zip`。
 
-项目目录：
+</details>
+
+<details>
+<summary>目录结构</summary>
 
 | 目录 | 用途 |
 | --- | --- |
-| `src/YunKao.App` | WinUI 界面、WebView2 与任务协调 |
-| `src/YunKao.Core` | 配置、题库历史、任务状态和服务 |
-| `worker` / `modules` | 本地协议、题目解析与文档导出 |
-| `tests` / `src/YunKao.Tests` | Python、JavaScript 与 C# 回归测试 |
-| `tools` | Worker 构建、发布检查与性能测量 |
+| `src/YunKao.App` | WinUI 3 界面、内置网页、提取流程 |
+| `src/YunKao.Core` | 设置、历史记录、任务状态、AI 接口 |
+| `worker` / `modules` | 题目解析和导出（Python） |
+| `tests` / `src/YunKao.Tests` | 测试 |
+| `tools` | 打包、冒烟测试等脚本 |
 
-此前的性能与窗口验收记录见 [ui-validation-report.md](ui-validation-report.md)，体验复测见 [experience-review.md](experience-review.md)，最新界面调整见 [frontend-review.md](frontend-review.md)。
+玻璃效果可以单独跑 `.\tools\run-glass-demo.ps1` 看，做法记在 [liquid-glass-study.md](liquid-glass-study.md)。其他检查记录：[PROJECT_AUDIT.md](PROJECT_AUDIT.md)、[ui-validation-report.md](ui-validation-report.md)。
 
-2026-11-15 的项目检查、修复清单、发布包验证与在线验收边界见 [PROJECT_AUDIT.md](PROJECT_AUDIT.md)。打包流程也会运行桥接测试，并在独立临时目录验证冻结 Worker 的解析和 MD/TXT/DOCX 导出。
+</details>

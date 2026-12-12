@@ -673,7 +673,7 @@ class UiRegressionTests(unittest.TestCase):
 
         questions = [{"title": "题目", "question_type": "计算题", "options": [], "answer": "1"}]
         with tempfile.TemporaryDirectory() as temp_dir, \
-                patch.object(exporter, "find_pdf_browser", return_value="edge.exe"), \
+                patch.object(exporter, "find_pdf_browsers", return_value=["edge.exe", "chrome.exe"]), \
                 patch.object(exporter, "_browser_print_to_pdf", side_effect=RuntimeError("boom")), \
                 patch.object(exporter, "fetch_remote_images", return_value={}), \
                 patch.object(exporter, "_convert_docx_with_office") as office, \
@@ -682,6 +682,29 @@ class UiRegressionTests(unittest.TestCase):
         office.assert_called_once()
         protect.assert_called_once()
         self.assertIsNotNone(protect.call_args.args[2])  # Office 路线补 PyMuPDF 水印
+
+    def test_pdf_tries_next_browser_when_edge_prints_nothing(self):
+        from modules import exporter
+
+        questions = [{"title": "题目", "question_type": "计算题", "options": [], "answer": "1"}]
+        used = []
+
+        def fake_print(browser, html_path, pdf_path, work_dir):
+            used.append(browser)
+            if browser == "edge.exe":
+                raise RuntimeError("浏览器未生成 PDF（退出码 0）")  # Edge 等待更新重启时的表现
+            open(pdf_path, "wb").write(b"%PDF-1.4")
+
+        with tempfile.TemporaryDirectory() as temp_dir, \
+                patch.object(exporter, "find_pdf_browsers", return_value=["edge.exe", "chrome.exe"]), \
+                patch.object(exporter, "_browser_print_to_pdf", side_effect=fake_print), \
+                patch.object(exporter, "fetch_remote_images", return_value={}), \
+                patch.object(exporter, "_convert_docx_with_office") as office, \
+                patch.object(exporter, "_protect_pdf") as protect:
+            exporter.export_to_pdf(questions, os.path.join(temp_dir, "out.pdf"))
+        self.assertEqual(used, ["edge.exe", "chrome.exe"])
+        office.assert_not_called()
+        protect.assert_called_once()
 
     def test_pdf_browser_engine_produces_protected_pdf(self):
         from modules import exporter
