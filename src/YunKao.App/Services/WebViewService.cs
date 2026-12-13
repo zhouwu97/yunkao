@@ -201,10 +201,37 @@ public sealed class WebViewService : IAsyncDisposable
 
     public async Task<string> ReadQuestionMarkerAsync(CancellationToken cancellationToken = default)
     {
+        QuestionMarkerSnapshot state = await ReadQuestionMarkerStateAsync(cancellationToken).ConfigureAwait(true);
+        return state.Marker;
+    }
+
+    public async Task<QuestionMarkerSnapshot> ReadQuestionMarkerStateAsync(CancellationToken cancellationToken = default)
+    {
         EnsureAllowedPage();
-        const string script = "window.YunKaoBridge && window.YunKaoBridge.readMarkerValue ? window.YunKaoBridge.readMarkerValue() : '';";
+        const string script = "window.YunKaoBridge && window.YunKaoBridge.readMarker ? window.YunKaoBridge.readMarker() : null;";
         string result = await ExecuteScriptAsync(script, cancellationToken).ConfigureAwait(true);
-        return DeserializeScriptString(result);
+        if (string.IsNullOrWhiteSpace(result) || result == "null") return QuestionMarkerSnapshot.Empty;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(result);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return QuestionMarkerSnapshot.Empty;
+            JsonElement root = document.RootElement;
+            string marker = root.TryGetProperty("marker", out JsonElement m) ? m.GetString() ?? "" : "";
+            int current = ParseMarkerInt(root, "current");
+            int total = ParseMarkerInt(root, "total");
+            return new QuestionMarkerSnapshot(marker, current, total);
+        }
+        catch
+        {
+            return QuestionMarkerSnapshot.Empty;
+        }
+    }
+
+    private static int ParseMarkerInt(JsonElement root, string property)
+    {
+        if (!root.TryGetProperty(property, out JsonElement value)) return 0;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number)) return number;
+        return int.TryParse(value.GetString(), out number) ? number : 0;
     }
 
     public async Task<string> GetCookieHeaderAsync(Uri? uri = null, CancellationToken cancellationToken = default)
@@ -635,6 +662,11 @@ public sealed class WebViewService : IAsyncDisposable
         _core.ProcessFailed -= OnProcessFailed;
         _core.WebResourceResponseReceived -= OnWebResourceResponseReceived;
     }
+}
+
+public readonly record struct QuestionMarkerSnapshot(string Marker, int Current, int Total)
+{
+    public static QuestionMarkerSnapshot Empty { get; } = new("", 0, 0);
 }
 
 public sealed class WebViewInitializationException(string message, Exception innerException)

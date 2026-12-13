@@ -31,6 +31,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     private CancellationTokenSource? _aiCancellation;
     private Guid _sessionId;
     private string _lastProcessedMarker = "";
+    private DateTime _lastTurnAtUtc = DateTime.MinValue;
     private long _sessionGeneration;
     private bool _practiceReady;
     private bool _loginPage;
@@ -159,6 +160,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             }
             AdvanceSessionGeneration();
             _lastProcessedMarker = "";
+            _lastTurnAtUtc = DateTime.MinValue;
             _workerRestarted = false;
             _services.Workspace.AuthExpired = false;
             _services.Workspace.PermissionDenied = false;
@@ -770,20 +772,94 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             return;
         }
 
-        bool clicked = await _browser.Service.ClickNextAsync(cancellationToken).ConfigureAwait(true);
-        if (!clicked)
+        // 保持最小翻页间隔，避免比 Swiper 过渡动画和云考分页懒加载（每 15 题一批）更快导致下一题按钮短暂禁用。
+        if (_lastTurnAtUtc != DateTime.MinValue)
         {
-            _task.AddActivity("未找到下一题按钮，提取已暂停，请检查页面结构", warning: true);
+            TimeSpan elapsed = DateTime.UtcNow - _lastTurnAtUtc;
+            if (elapsed < MinTurnInterval)
+            {
+                await Task.Delay(MinTurnInterval - elapsed, cancellationToken).ConfigureAwait(true);
+            }
+        }
+
+        NextClickOutcome clickOutcome = await TryClickNextWithWaitAsync(
+            marker.SessionId,
+            marker.Generation,
+            question.Marker,
+            cancellationToken).ConfigureAwait(true);
+        if (clickOutcome == NextClickOutcome.Aborted || clickOutcome == NextClickOutcome.Completed)
+        {
+            return;
+        }
+        if (clickOutcome == NextClickOutcome.TimedOut)
+        {
+            _task.AddActivity("下一题按钮长时间不可用，提取已暂停，请检查页面是否仍在加载", warning: true);
             _session.Pause();
-            ShowPausedNotification("当前题目已保存，未找到下一题按钮。请手动打开下一题，再继续提取。");
+            ShowPausedNotification("当前题目已保存，等待下一题按钮恢复超时。请确认页面加载完成后继续提取。");
             return;
         }
 
+        _lastTurnAtUtc = DateTime.UtcNow;
         await WaitForNextMarkerAsync(marker.SessionId, marker.Generation, question.Marker, cancellationToken).ConfigureAwait(true);
     }
 
-    private static readonly TimeSpan NextQuestionPollInterval = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan MinTurnInterval = TimeSpan.FromMilliseconds(450);
+    private static readonly TimeSpan NextButtonPollInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan NextButtonWaitTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan NextQuestionPollInterval = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan NextQuestionTimeout = TimeSpan.FromSeconds(10);
+
+    private enum NextClickOutcome
+    {
+        Clicked,
+        Completed,
+        TimedOut,
+        Aborted,
+    }
+
+    private async Task<NextClickOutcome> TryClickNextWithWaitAsync(
+        Guid sessionId,
+        long generation,
+        string currentMarker,
+        CancellationToken cancellationToken)
+    {
+        // 云考按批（如每 15 题）异步追加 Swiper 幻灯片，滑到批次末题时 .swiper-button-next 会短暂带 disabled。
+        // 这里轮询等待按钮重新可用，而不是第一次失败就立即暂停。
+        DateTime deadline = DateTime.UtcNow + NextButtonWaitTimeout;
+        while (true)
+        {
+            if (generation != CurrentSessionGeneration || !_session.IsCurrent(sessionId)
+                || _session.Status != ExtractionStatus.Running)
+            {
+                return NextClickOutcome.Aborted;
+            }
+
+            if (await _browser.Service.ClickNextAsync(cancellationToken).ConfigureAwait(true))
+            {
+                return NextClickOutcome.Clicked;
+            }
+
+            QuestionMarkerSnapshot state = await _browser.Service.ReadQuestionMarkerStateAsync(cancellationToken).ConfigureAwait(true);
+            if (state.Current > 0 && state.Total > 0)
+            {
+                _session.TrySetProgress(sessionId, state.Current, state.Total,
+                    string.IsNullOrWhiteSpace(state.Marker) ? currentMarker : state.Marker);
+                if (_session.Total > 0 && _session.Current >= _session.Total)
+                {
+                    _session.Complete();
+                    Track(PersistSessionAsync());
+                    return NextClickOutcome.Completed;
+                }
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return NextClickOutcome.TimedOut;
+            }
+
+            await Task.Delay(NextButtonPollInterval, cancellationToken).ConfigureAwait(true);
+        }
+    }
 
     private async Task WaitForNextMarkerAsync(
         Guid sessionId,
@@ -791,7 +867,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         string previousMarker,
         CancellationToken cancellationToken)
     {
-        // 翻页后轮询题目标记，一变化就进入下一题；不再固定等待 3 秒。
+        // 翻页后轮询题目标记，一变化就进入下一题；同时同步 current/total，避免进度停滞。
         // 桥接器的 questionReady 可能同时入队，重复标记由 HandleQuestionReadyAsync 去重。
         var deadline = DateTime.UtcNow + NextQuestionTimeout;
         while (DateTime.UtcNow < deadline)
@@ -799,13 +875,13 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             await Task.Delay(NextQuestionPollInterval, cancellationToken).ConfigureAwait(true);
             if (generation != CurrentSessionGeneration || !_session.IsCurrent(sessionId)
                 || _session.Status != ExtractionStatus.Running) return;
-            string marker = await _browser.Service.ReadQuestionMarkerAsync(cancellationToken).ConfigureAwait(true);
-            if (!string.IsNullOrWhiteSpace(marker) && !string.Equals(marker, previousMarker, StringComparison.Ordinal))
+            QuestionMarkerSnapshot state = await _browser.Service.ReadQuestionMarkerStateAsync(cancellationToken).ConfigureAwait(true);
+            if (!string.IsNullOrWhiteSpace(state.Marker) && !string.Equals(state.Marker, previousMarker, StringComparison.Ordinal))
             {
                 _markerQueue.Writer.TryWrite(new QuestionMarker(
                     sessionId,
                     generation,
-                    CreateMarkerJson(marker),
+                    CreateMarkerJson(state),
                     0));
                 return;
             }
@@ -1022,9 +1098,15 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         return current > 0;
     }
 
-    private static JsonElement CreateMarkerJson(string marker)
+    private static JsonElement CreateMarkerJson(QuestionMarkerSnapshot state)
     {
-        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(new { type = "questionReady", marker }));
+        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            type = "questionReady",
+            marker = state.Marker,
+            current = state.Current,
+            total = state.Total,
+        }));
         return document.RootElement.Clone();
     }
 

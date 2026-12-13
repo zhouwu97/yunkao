@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
     private bool? _userCompact;
     private bool _compact;
     private bool _sidebarApplied;
+    private int _startupUpdateStarted;
 
     public MainWindow()
     {
@@ -64,6 +65,8 @@ public sealed partial class MainWindow : Window
         GlassSettings.Changed += OnGlassSettingsChanged;
         Closed += (_, _) =>
         {
+            App.Services.Initialized -= OnServicesInitialized;
+            App.Services.Notifications.Requested -= OnNotificationRequested;
             GlassSettings.Changed -= OnGlassSettingsChanged;
             _paperScene.Dispose();
             _railScene.Dispose();
@@ -91,6 +94,8 @@ public sealed partial class MainWindow : Window
         RootSurface.SizeChanged += OnRootSizeChanged;
         RootSurface.ActualThemeChanged += (_, _) => UpdateCaptionButtons();
         App.Services.Notifications.Requested += OnNotificationRequested;
+        App.Services.Initialized += OnServicesInitialized;
+        if (App.Services.IsInitialized) StartUpdateWorkflow();
         _uiSettings.AdvancedEffectsEnabledChanged += OnSystemAppearanceChanged;
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
             _uiSettings.AnimationsEnabledChanged += OnSystemAppearanceChanged;
@@ -125,6 +130,46 @@ public sealed partial class MainWindow : Window
             if (RootFrame.Content is ExportPage exports) _ = exports.ViewModel.LoadAsync(reset: true);
             if (RootFrame.Content is FrameworkElement element) MotionService.AnimatePage(element);
         }
+    }
+
+    public void ShowSettingsUpdates()
+    {
+        ShowPage(NavigationTarget.Settings);
+        if (RootFrame.Content is SettingsPage settingsPage)
+        {
+            settingsPage.JumpToUpdates();
+        }
+    }
+
+    private void OnServicesInitialized(object? sender, EventArgs args) => StartUpdateWorkflow();
+
+    private void StartUpdateWorkflow()
+    {
+        if (Interlocked.Exchange(ref _startupUpdateStarted, 1) != 0) return;
+
+        UpdateApplyResult? applyResult = App.Services.Updates.ConsumeLastApplyResult();
+        if (applyResult is not null)
+        {
+            App.Services.Notifications.Show(new WorkspaceBannerInfo(
+                applyResult.Success ? $"已更新到 v{applyResult.Version}" : $"更新到 v{applyResult.Version} 未完成",
+                applyResult.Success ? "新版已准备就绪，题库记录与设置均已保留。" : applyResult.Message + "（已自动保留原版本）",
+                applyResult.Success ? InfoBarSeverity.Success : InfoBarSeverity.Warning,
+                applyResult.Success ? null : "查看更新",
+                applyResult.Success ? null : ShowSettingsUpdates,
+                ReturnToWorkspace: false));
+        }
+
+        AppSettings settings = App.Services.Settings.Load();
+        _ = App.Services.Updates.RunStartupCheckAsync(settings.AutoCheckUpdates, release =>
+        {
+            App.Services.Notifications.Show(new WorkspaceBannerInfo(
+                $"发现新版本 v{release.Version}（来自 {release.Source}）",
+                "可在设置页查看更新说明并一键下载安装。",
+                InfoBarSeverity.Informational,
+                "前往更新",
+                ShowSettingsUpdates,
+                ReturnToWorkspace: false));
+        });
     }
 
     private void OnRootFrameNavigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)

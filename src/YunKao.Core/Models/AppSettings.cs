@@ -57,4 +57,7 @@ public sealed class AppSettings
 
     [JsonPropertyName("reduce_motion")]
     public bool ReduceMotion { get; set; }
+
+    [JsonPropertyName("auto_check_updates")]
+    public bool AutoCheckUpdates { get; set; } = true;
 }

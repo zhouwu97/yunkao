@@ -53,6 +53,7 @@
     <Content Include="..\..\modules\exporter.py" Link="modules\exporter.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\worker\YunKao.Worker.exe" Link="worker\YunKao.Worker.exe" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" Condition="Exists('..\..\worker\YunKao.Worker.exe')" />
     <Content Include="Scripts\yunkao-bridge.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Scripts\apply-update.ps1" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
   </ItemGroup>
 
   <ItemGroup>

@@ -4,7 +4,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-function loadBridge(activeSelector, { inactiveFirst = false, loginFields = null } = {}) {
+function loadBridge(activeSelector, { inactiveFirst = false, loginFields = null, nextButton = null, loadingOverlay = null } = {}) {
   const messages = [];
   const active = {
     dataset: { questionid: 'q-42' },
@@ -16,6 +16,8 @@ function loadBridge(activeSelector, { inactiveFirst = false, loginFields = null 
     title: '练习',
     body: {},
     querySelector(selector) {
+      if (selector.includes('.loading')) return loadingOverlay;
+      if (selector.includes('.swiper-button-next')) return nextButton;
       if (loginFields) {
         if (selector.includes('password')) return loginFields.password;
         if (selector.includes('school')) return loginFields.school;
@@ -96,4 +98,30 @@ test('credential messages cannot fill inputs on a practice page', () => {
   const { receive, messages } = loadBridge('.exam-item');
   receive({ data: { type: 'fillCredentials', schoolCode: 'u101441', user: 'user', password: 'password' } });
   assert.equal(messages.some(message => message.type === 'credentialsFilled'), false);
+});
+
+test('next() waits when loading overlay is visible and clicks once hidden', () => {
+  let clicked = 0;
+  const nextButton = { click() { clicked += 1; }, disabled: false, getAttribute: () => null };
+  const loadingOverlay = { style: { display: 'block', visibility: 'visible', opacity: '1' } };
+  const { bridge } = loadBridge('.practice_slide_content', { nextButton, loadingOverlay });
+
+  assert.equal(bridge.next(), false);
+  assert.equal(clicked, 0);
+
+  loadingOverlay.style.display = 'none';
+  assert.equal(bridge.next(), true);
+  assert.equal(clicked, 1);
+});
+
+test('next() returns false when next button is disabled or aria-disabled', () => {
+  let clicked = 0;
+  const disabledButton = { click() { clicked += 1; }, disabled: true, getAttribute: () => null };
+  const { bridge: bridge1 } = loadBridge('.practice_slide_content', { nextButton: disabledButton });
+  assert.equal(bridge1.next(), false);
+
+  const ariaDisabledButton = { click() { clicked += 1; }, disabled: false, getAttribute: (name) => (name === 'aria-disabled' ? 'true' : null) };
+  const { bridge: bridge2 } = loadBridge('.practice_slide_content', { nextButton: ariaDisabledButton });
+  assert.equal(bridge2.next(), false);
+  assert.equal(clicked, 0);
 });

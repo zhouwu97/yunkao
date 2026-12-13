@@ -21,6 +21,7 @@ public sealed class AppServices : IAsyncDisposable
         Exports = new ExportService(Worker);
         Ai = new AiService(_httpClient);
         AiQueue = new AiTaskQueue(Ai);
+        Updates = new AppUpdateService(Diagnostics);
         Worker.LogReceived += (_, message) => Diagnostics.Warning(message);
         Diagnostics.EntryAdded += (_, entry) => _ = History.QueueDiagnosticAsync(entry);
     }
@@ -32,12 +33,14 @@ public sealed class AppServices : IAsyncDisposable
     public ExportService Exports { get; }
     public AiService Ai { get; }
     public AiTaskQueue AiQueue { get; }
+    public AppUpdateService Updates { get; }
     public WorkspaceRuntime Workspace { get; } = new();
     public TaskViewModel Task { get; } = new();
     public BrowserViewModel Browser { get; } = new();
     public NotificationService Notifications { get; } = new();
     public ExtractionCoordinator? Coordinator => _workspaceCoordinator as ExtractionCoordinator;
     public IReadOnlyList<ExtractionSessionSnapshot> InterruptedSessions { get; private set; } = Array.Empty<ExtractionSessionSnapshot>();
+    public bool IsInitialized { get; private set; }
     public event EventHandler? Initialized;
 
     /// <summary>
@@ -56,6 +59,7 @@ public sealed class AppServices : IAsyncDisposable
         await History.InitializeAsync(cancellationToken).ConfigureAwait(false);
         InterruptedSessions = await History.GetInterruptedSessionsAsync(cancellationToken).ConfigureAwait(false);
         Diagnostics.Info("应用服务已初始化");
+        IsInitialized = true;
         Initialized?.Invoke(this, EventArgs.Empty);
     }
 
@@ -70,6 +74,7 @@ public sealed class AppServices : IAsyncDisposable
         await Worker.DisposeAsync().ConfigureAwait(false);
         await AiQueue.DisposeAsync().ConfigureAwait(false);
         await History.DisposeAsync().ConfigureAwait(false);
+        Updates.Dispose();
         _httpClient.Dispose();
     }
 }

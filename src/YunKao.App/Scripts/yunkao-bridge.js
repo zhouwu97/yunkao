@@ -63,15 +63,27 @@
     readyTimer = setTimeout(emitReady, 100);
   }
 
+  function isLoadingVisible() {
+    const loading = document.querySelector(".loading, .el-loading-mask, .ant-spin-spinning");
+    if (!loading) return false;
+    const style = typeof window.getComputedStyle === "function"
+      ? window.getComputedStyle(loading)
+      : loading.style;
+    if (!style) return false;
+    return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
+  }
+
   function next() {
+    if (isLoadingVisible()) return false;
     const button = document.querySelector(
       ".swiper-button-next:not(.swiper-button-disabled), .next-question, [data-action='next'], button[aria-label*='下一']"
     );
-    if (button) {
-      button.click();
-      return true;
+    if (!button || button.disabled) return false;
+    if (typeof button.getAttribute === "function" && button.getAttribute("aria-disabled") === "true") {
+      return false;
     }
-    return false;
+    button.click();
+    return true;
   }
 
   function setValue(selector, value) {

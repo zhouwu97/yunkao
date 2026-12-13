@@ -60,6 +60,7 @@
                   <MenuFlyoutItem Text="导出" Tag="Export" Click="OnJumpToGroup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                   <MenuFlyoutItem Text="AI 辅助" Tag="Ai" Click="OnJumpToGroup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE945;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                   <MenuFlyoutItem Text="数据与诊断" Tag="Data" Click="OnJumpToGroup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D9;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                  <MenuFlyoutItem Text="软件更新" Tag="Updates" Click="OnJumpToGroup"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE895;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
               </MenuFlyout>
             </Button.Flyout>
           </Button>
@@ -331,6 +332,56 @@
                   <Button Content="复制诊断" Click="OnCopyDiagnosticsClick" Style="{StaticResource SubtleButtonStyle}" />
                 </StackPanel>
               </Grid>
+            </controls:GlassPanel>
+          </StackPanel>
+
+          <!-- 软件更新 -->
+          <StackPanel x:Name="UpdatesGroup">
+            <Grid Margin="0,0,0,10">
+              <TextBlock Text="软件更新" AutomationProperties.HeadingLevel="Level2" Style="{StaticResource SectionTitleStyle}" Margin="4,0,0,0" VerticalAlignment="Center" />
+              <Border HorizontalAlignment="Right" CornerRadius="10" Padding="10,3" Background="{ThemeResource AccentSoftBrush}">
+                <TextBlock x:Name="UpdateBadgeText" Text="v2.2.0" FontSize="12" Foreground="{ThemeResource TextAccentBrush}" />
+              </Border>
+            </Grid>
+            <controls:GlassPanel Style="{StaticResource GlassGroupStyle}">
+              <StackPanel>
+                <Grid Style="{StaticResource RowGridStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="CurrentVersionText" Text="当前版本 v2.2.0" Style="{StaticResource RowTitleStyle}" />
+                    <TextBlock x:Name="UpdateSummaryText" Text="尚未检查更新" Style="{StaticResource RowDescriptionStyle}" />
+                  </StackPanel>
+                  <Button x:Name="CheckUpdatesButton" Grid.Column="1" Content="检查更新" Click="OnCheckUpdatesClick" VerticalAlignment="Center" Style="{StaticResource SecondaryButtonStyle}" />
+                </Grid>
+                <Rectangle Style="{StaticResource RowDividerStyle}" />
+                <Grid Style="{StaticResource RowGridStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="启动时自动检查更新" Style="{StaticResource RowTitleStyle}" />
+                    <TextBlock Text="优先从国内 Gitee 镜像检查，不可用时自动切换 GitHub" Style="{StaticResource RowDescriptionStyle}" />
+                  </StackPanel>
+                  <controls:LiquidGlassToggleSwitch x:Name="AutoCheckUpdatesToggle" AutomationProperties.Name="启动时自动检查更新" Grid.Column="1" Toggled="OnSettingChanged" Style="{StaticResource RowToggleStyle}" />
+                </Grid>
+                <Rectangle x:Name="UpdateDetailsDivider" Style="{StaticResource RowDividerStyle}" Visibility="Collapsed" />
+                <StackPanel x:Name="UpdateDetailsPanel" Padding="20,16" Spacing="12" Visibility="Collapsed">
+                  <StackPanel Spacing="2">
+                    <TextBlock x:Name="NewVersionTitleText" Style="{StaticResource RowTitleStyle}" FontWeight="SemiBold" />
+                    <TextBlock x:Name="NewVersionMetaText" Style="{StaticResource RowDescriptionStyle}" />
+                  </StackPanel>
+                  <TextBlock x:Name="ReleaseNotesText" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource SecondaryTextStyle}" FontSize="13" />
+                  <StackPanel x:Name="UpdateProgressPanel" Visibility="Collapsed" Spacing="6">
+                    <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Value="0" AutomationProperties.Name="更新下载进度" />
+                    <TextBlock x:Name="UpdateProgressText" Style="{StaticResource CaptionTextStyle}" AutomationProperties.LiveSetting="Polite" />
+                  </StackPanel>
+                  <TextBlock x:Name="UpdateErrorText" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource CaptionTextStyle}" Foreground="{ThemeResource TextAccentBrush}" AutomationProperties.LiveSetting="Polite" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="DownloadUpdateButton" Content="下载并更新" Click="OnDownloadUpdateClick" Style="{StaticResource PrimaryButtonStyle}" />
+                    <Button x:Name="CancelDownloadButton" Content="取消下载" Click="OnCancelDownloadClick" Visibility="Collapsed" Style="{StaticResource SecondaryButtonStyle}" />
+                    <Button x:Name="RestartAndUpdateButton" Content="立即重启并更新" Click="OnRestartAndUpdateClick" Visibility="Collapsed" Style="{StaticResource PrimaryButtonStyle}" />
+                    <Button x:Name="OpenReleasePageButton" Content="打开发布页" Click="OnOpenReleasePageClick" Style="{StaticResource SubtleButtonStyle}" />
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
             </controls:GlassPanel>
           </StackPanel>
         </StackPanel>

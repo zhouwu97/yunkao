@@ -917,6 +917,39 @@ class UiRegressionTests(unittest.TestCase):
         self.assertEqual(request.kwargs["json"]["model"], "test-model")
         self.assertEqual(result["answer"], "A")
 
+    def test_calculate_contained_image_size_preserves_aspect_ratio_when_distorted(self):
+        from modules.exporter import calculate_contained_image_size
+
+        w_pt, h_pt = calculate_contained_image_size(29, 18, 420.0, 15.0)
+        self.assertAlmostEqual(h_pt, 15.0, places=2)
+        self.assertAlmostEqual(w_pt / h_pt, 29 / 18, places=2)
+
+    def test_docx_export_ignores_percentage_width_on_formula_png(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        from docx import Document
+        from modules.exporter import export_to_docx
+
+        buf = BytesIO()
+        Image.new("RGB", (29, 18), color="white").save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        questions = [{
+            "question_type": "计算题",
+            "title": f"设基带信号 ![img]<data:image/png;base64,{b64}|w:100%|h:20px> 的频带限制在 10kHz",
+            "options": [],
+            "answer": f"![img]<data:image/png;base64,{b64}|w:100%|h:20px>",
+            "analysis": "",
+        }]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_path = os.path.join(temp_dir, "formula.docx")
+            export_to_docx(questions, out_path, include_answers=True, watermark=False)
+            doc = Document(out_path)
+            self.assertGreaterEqual(len(doc.inline_shapes), 2)
+            for shape in doc.inline_shapes:
+                ratio = shape.width / shape.height
+                self.assertAlmostEqual(ratio, 29 / 18, delta=0.1)
+
 
 if __name__ == "__main__":
     unittest.main()

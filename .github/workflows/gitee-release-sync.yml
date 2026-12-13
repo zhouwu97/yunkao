@@ -1,0 +1,128 @@
+name: Sync Release to Gitee
+
+# GitHub 发布正式 Release 后自动把安装包与 SHA256SUMS.txt 同步到 Gitee。
+# 超过 95 MB 的 zip 自动切成 90 MB 分卷（.part01, .part02...），并且始终最后上传 SHA256SUMS.txt。
+# 需要在仓库 Settings -> Secrets and variables -> Actions 配置：
+#   secrets.GITEE_TOKEN  Gitee 私人令牌（需 projects 权限）
+#   vars.GITEE_REPO      可选，默认 chunhezi/yunkao
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要同步的 GitHub Release 标签（例如 v2.2.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitee-release-sync-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      GITEE_REPO: ${{ vars.GITEE_REPO || 'chunhezi/yunkao' }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Sync GitHub Release to Gitee
+        shell: bash
+        run: |
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "::warning::未配置 secrets.GITEE_TOKEN，跳过 Gitee Release 同步"; exit 0
+          fi
+          set -euo pipefail
+
+          work="$RUNNER_TEMP/gitee-sync"
+          mkdir -p "$work"
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,body,isPrerelease > "$work/release.json"
+          title=$(jq -r '.name // empty' "$work/release.json")
+          [ -n "$title" ] || title="融智云考桌面版 ${TAG#v}"
+          jq -r '.body // ""' "$work/release.json" > "$work/notes.md"
+          pre=$(jq -r '.isPrerelease // false' "$work/release.json")
+
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'yunkao-desktop-v*-windows-x64.zip*' \
+            --pattern 'SHA256SUMS.txt' \
+            --dir "$work"
+
+          zip=$(ls "$work"/yunkao-desktop-v*-windows-x64.zip 2>/dev/null | head -n1 || true)
+          if [ -z "$zip" ]; then
+            echo "::warning::Release $TAG 中没有找到 windows-x64.zip，跳过同步"; exit 0
+          fi
+          zip_name=$(basename "$zip")
+
+          if [ ! -f "$work/SHA256SUMS.txt" ]; then
+            (cd "$work" && sha256sum "$zip_name" > SHA256SUMS.txt)
+          fi
+
+          # Gitee 单附件限制 100 MB：超过 95 MB 自动按 90 MB 分卷（.part01, .part02...）
+          size=$(stat -c%s "$zip")
+          upload_list=()
+          if [ "$size" -gt $((95 * 1024 * 1024)) ]; then
+            rm -f "$work/${zip_name}.part"*
+            split -b 90M -d -a 2 --additional-suffix="" "$zip" "$work/${zip_name}.part"
+            # GNU split 默认从 00 开始，重命名为从 01 开始（.part01, .part02...）以匹配客户端解析规则
+            idx=1
+            for raw in "$work/${zip_name}.part"*; do
+              printf -v padded "%02d" "$idx"
+              mv "$raw" "$work/${zip_name}.tmp.part${padded}"
+              idx=$((idx + 1))
+            done
+            for tmp in "$work/${zip_name}.tmp.part"*; do
+              final="${tmp/.tmp.part/.part}"
+              mv "$tmp" "$final"
+              upload_list+=("$final")
+            done
+          else
+            upload_list+=("$zip")
+          fi
+          # 安装包分卷先传，校验清单最后传
+          upload_list+=("$work/SHA256SUMS.txt")
+
+          api="https://gitee.com/api/v5/repos/$GITEE_REPO"
+          owner=${GITEE_REPO%%/*}
+          commit=$(git rev-parse "$TAG^{commit}")
+          git push "https://$owner:$GITEE_TOKEN@gitee.com/$GITEE_REPO.git" "$commit:refs/tags/$TAG" \
+            || echo "::warning::推送标签到 Gitee 失败（可能已存在），继续创建 Release"
+
+          id=$(curl -sS "$api/releases/tags/$TAG?access_token=$GITEE_TOKEN" | jq -r '.id // empty' || true)
+          if [ -z "$id" ]; then
+            id=$(curl -sS --fail-with-body -X POST "$api/releases" \
+              --form-string "access_token=$GITEE_TOKEN" \
+              --form-string "tag_name=$TAG" \
+              --form-string "name=$title" \
+              -F "body=<$work/notes.md" \
+              --form-string "prerelease=$pre" \
+              --form-string "target_commitish=$commit" | jq -r '.id')
+          fi
+          echo "Gitee release id: $id"
+
+          existing=$(curl -sS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100" \
+            | jq -r '.[]?.name' || true)
+          for f in "${upload_list[@]}"; do
+            name=$(basename "$f")
+            if grep -qxF "$name" <<<"$existing"; then
+              echo "已存在，跳过 $name"
+              continue
+            fi
+            echo "上传 $name"
+            curl -sS --fail-with-body -X POST "$api/releases/$id/attach_files" \
+              --form-string "access_token=$GITEE_TOKEN" -F "file=@$f" > /dev/null
+            existing+=$'\n'"$name"
+          done
+          echo "已同步到 https://gitee.com/$GITEE_REPO/releases/tag/$TAG"

@@ -58,6 +58,16 @@ def calculate_contained_image_size(width_px, height_px, requested_width_pt=None,
         height_pt = requested_width_pt * height_px / width_px
     elif requested_height_pt is not None and requested_width_pt is None:
         width_pt = requested_height_pt * width_px / height_px
+    elif requested_width_pt is not None and requested_height_pt is not None:
+        source_ratio = width_px / height_px
+        requested_ratio = requested_width_pt / requested_height_pt
+        if requested_ratio > source_ratio * 1.35 or source_ratio > requested_ratio * 1.35:
+            fit_scale = min(
+                requested_width_pt / source_width_pt,
+                requested_height_pt / source_height_pt,
+            )
+            width_pt = source_width_pt * fit_scale
+            height_pt = source_height_pt * fit_scale
 
     scale = min(
         1.0,
@@ -267,7 +277,8 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                 if unit == 'em':
                     return value * 16.0
                 if unit == '%':
-                    return maximum * value / 100.0
+                    # 网页里常见 width="100%" 仅作容器上限，不能把小公式图拉成整页宽。
+                    return None
                 return None
 
             explicit_width_pt = to_points(

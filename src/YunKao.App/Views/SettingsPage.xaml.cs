@@ -8,6 +8,7 @@ using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using YunKao.Core.Models;
 using YunKao.Core.Services;
+using YunKao.Core.Updates;
 using YunKao.Services;
 
 namespace YunKao.Views;
@@ -22,6 +23,7 @@ public sealed partial class SettingsPage : Page
     private readonly DispatcherQueueTimer _saveTimer;
     private bool _loading;
     private bool _savePending;
+    private bool _pendingJumpToUpdates;
     private string _previousProvider = "custom";
     private readonly List<(Grid Grid, GridLength First, GridLength Second,
         FrameworkElement Control, HorizontalAlignment Alignment)> _responsiveRows = [];
@@ -38,9 +40,17 @@ public sealed partial class SettingsPage : Page
             LoadSettings();
             InitializeResponsiveRows(SettingsBody);
             UpdateResponsiveRows();
+            App.Services.Updates.Changed += OnUpdatesChanged;
+            RenderUpdateState();
+            if (_pendingJumpToUpdates)
+            {
+                _pendingJumpToUpdates = false;
+                ScrollToSection(UpdatesGroup);
+            }
         };
         Unloaded += (_, _) =>
         {
+            App.Services.Updates.Changed -= OnUpdatesChanged;
             _saveTimer.Stop();
             if (_savePending) SaveNow();
         };
@@ -62,6 +72,16 @@ public sealed partial class SettingsPage : Page
             InitializeResponsiveRows(VisualTreeHelper.GetChild(parent, i));
     }
 
+    public void JumpToUpdates()
+    {
+        if (!IsLoaded)
+        {
+            _pendingJumpToUpdates = true;
+            return;
+        }
+        ScrollToSection(UpdatesGroup);
+    }
+
     private void OnJumpToGroup(object sender, RoutedEventArgs args)
     {
         var section = ((sender as MenuFlyoutItem)?.Tag as string) switch
@@ -70,8 +90,14 @@ public sealed partial class SettingsPage : Page
             "Export" => ExportGroup,
             "Ai" => AiGroup,
             "Data" => DataGroup,
+            "Updates" => UpdatesGroup,
             _ => AppearanceGroup,
         };
+        ScrollToSection(section);
+    }
+
+    private void ScrollToSection(FrameworkElement section)
+    {
         DispatcherQueue.TryEnqueue(() =>
         {
             if (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(section) is Control first)
@@ -131,6 +157,7 @@ public sealed partial class SettingsPage : Page
             StandardRadio.IsChecked = settings.AppearanceClarity == "standard";
             TransparentRadio.IsChecked = settings.AppearanceClarity == "transparent";
             ReduceMotionToggle.IsOn = settings.ReduceMotion;
+            AutoCheckUpdatesToggle.IsOn = settings.AutoCheckUpdates;
 
             SetStatus("");
             AiTestResultText.Visibility = Visibility.Collapsed;
@@ -183,6 +210,7 @@ public sealed partial class SettingsPage : Page
             settings.AppearanceMaterial = ReadMaterial();
             settings.AppearanceClarity = ReadClarity();
             settings.ReduceMotion = ReduceMotionToggle.IsOn;
+            settings.AutoCheckUpdates = AutoCheckUpdatesToggle.IsOn;
 
             // 取消"记住密码"时同步清除已保存的密码。
             password ??= settings.RememberYunKaoPassword ? null : "";
@@ -498,7 +526,7 @@ public sealed partial class SettingsPage : Page
         try
         {
             var package = new DataPackage();
-            string info = $"YunKao v2.0\nOS: {Environment.OSVersion}\nRuntime: .NET {Environment.Version}\nWebView2: {App.Services.Workspace.BrowserVersion}\nTime: {DateTimeOffset.Now}";
+            string info = $"YunKao v{App.Services.Updates.CurrentVersion}\nOS: {Environment.OSVersion}\nRuntime: .NET {Environment.Version}\nWebView2: {App.Services.Workspace.BrowserVersion}\nTime: {DateTimeOffset.Now}";
             package.SetText(info);
             Clipboard.SetContent(package);
             SetStatus("已复制诊断信息到剪贴板");
@@ -507,6 +535,185 @@ public sealed partial class SettingsPage : Page
         {
             SetStatus("复制失败：" + ex.Message);
         }
+    }
+
+    // ---------------- 软件更新 ----------------
+
+    private void OnUpdatesChanged(object? sender, EventArgs args)
+    {
+        if (DispatcherQueue.HasThreadAccess) RenderUpdateState();
+        else DispatcherQueue.TryEnqueue(RenderUpdateState);
+    }
+
+    private void RenderUpdateState()
+    {
+        AppUpdateService updates = App.Services.Updates;
+        CurrentVersionText.Text = $"当前版本 v{updates.CurrentVersion}";
+        UpdateBadgeText.Text = updates.Available is { } badgeRelease
+            ? $"发现 v{badgeRelease.Version}"
+            : $"v{updates.CurrentVersion}";
+
+        UpdateSummaryText.Text = BuildUpdateSummary(updates);
+        CheckUpdatesButton.IsEnabled = updates.Phase is not (UpdatePhase.Checking or UpdatePhase.Downloading or UpdatePhase.Ready);
+        CheckUpdatesButton.Content = updates.Phase == UpdatePhase.Checking ? "检查中…" : "检查更新";
+
+        ReleaseInfo? available = updates.Available;
+        bool showDetails = available is not null;
+        UpdateDetailsDivider.Visibility = showDetails ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDetailsPanel.Visibility = showDetails ? Visibility.Visible : Visibility.Collapsed;
+
+        if (available is null)
+        {
+            UpdateProgressPanel.Visibility = Visibility.Collapsed;
+            UpdateErrorText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        NewVersionTitleText.Text = $"发现新版本 v{available.Version}";
+        var metaParts = new List<string> { $"来源：{available.Source}" };
+        if (available.TotalSize is > 0) metaParts.Add($"大小：{AppUpdateService.FormatSize(available.TotalSize.Value)}");
+        if (available.IsSplit) metaParts.Add($"共 {available.DownloadAssets.Count} 个分卷");
+        if (available.PublishedAt is { } publishedAt) metaParts.Add(publishedAt.ToLocalTime().ToString("yyyy-MM-dd"));
+        NewVersionMetaText.Text = string.Join(" · ", metaParts);
+
+        string notes = ReleaseParser.FormatReleaseNotes(available.Notes);
+        ReleaseNotesText.Text = notes;
+        ReleaseNotesText.Visibility = string.IsNullOrWhiteSpace(notes) ? Visibility.Collapsed : Visibility.Visible;
+
+        bool downloading = updates.Phase == UpdatePhase.Downloading;
+        bool ready = updates.Phase == UpdatePhase.Ready;
+        UpdateProgressPanel.Visibility = downloading ? Visibility.Visible : Visibility.Collapsed;
+        if (downloading && updates.Progress is { } progress)
+        {
+            bool determinate = progress.Stage == UpdateStage.Downloading && progress.Fraction is not null;
+            UpdateProgressBar.IsIndeterminate = !determinate;
+            if (determinate) UpdateProgressBar.Value = progress.Fraction!.Value * 100d;
+            UpdateProgressText.Text = FormatProgress(progress);
+        }
+
+        bool showError = !downloading && !string.IsNullOrWhiteSpace(updates.LastError);
+        UpdateErrorText.Text = updates.LastError ?? "";
+        UpdateErrorText.Visibility = showError ? Visibility.Visible : Visibility.Collapsed;
+
+        DownloadUpdateButton.Visibility = !downloading && !ready && available.CanAutoUpdate ? Visibility.Visible : Visibility.Collapsed;
+        CancelDownloadButton.Visibility = downloading ? Visibility.Visible : Visibility.Collapsed;
+        RestartAndUpdateButton.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        OpenReleasePageButton.Visibility = !string.IsNullOrWhiteSpace(available.ReleasePageUrl) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string BuildUpdateSummary(AppUpdateService updates)
+    {
+        if (updates.Phase == UpdatePhase.Checking) return "正在连接 Gitee / GitHub 检查新版本…";
+        if (updates.Phase == UpdatePhase.Failed && !string.IsNullOrWhiteSpace(updates.LastError)) return updates.LastError;
+        if (updates.Phase == UpdatePhase.Ready && updates.Available is not null)
+            return $"新版本 v{updates.Available.Version} 已下载并校验通过，随时可以重启更新";
+
+        var parts = new List<string>();
+        if (updates.Phase == UpdatePhase.UpToDate) parts.Add("已是最新版本");
+        else if (updates.Available is not null) parts.Add($"有新版本 v{updates.Available.Version}");
+
+        if (updates.LastCheckedUtc is { } checkedAt)
+        {
+            parts.Add($"上次检查：{checkedAt.ToLocalTime():yyyy-MM-dd HH:mm}");
+        }
+        else if (parts.Count == 0)
+        {
+            parts.Add("尚未检查更新");
+        }
+
+        if (!string.IsNullOrWhiteSpace(updates.LastSource)) parts.Add($"来源：{updates.LastSource}");
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatProgress(UpdateProgress progress) => progress.Stage switch
+    {
+        UpdateStage.Checksum => "正在获取 SHA256 校验清单…",
+        UpdateStage.Merging => $"正在合并 {progress.PartCount} 个分卷…",
+        UpdateStage.Verifying => "正在校验安装包 SHA256…",
+        UpdateStage.Extracting => "校验通过，正在解压验证程序文件…",
+        _ => FormatDownloadProgress(progress),
+    };
+
+    private static string FormatDownloadProgress(UpdateProgress progress)
+    {
+        string prefix = progress.PartCount > 1 ? $"正在下载分卷 {progress.PartIndex}/{progress.PartCount}" : "正在下载安装包";
+        string size = progress.Total is > 0
+            ? $"{AppUpdateService.FormatSize(progress.Downloaded)} / {AppUpdateService.FormatSize(progress.Total.Value)}（{progress.Fraction!.Value * 100:0}%）"
+            : AppUpdateService.FormatSize(progress.Downloaded);
+        string speed = progress.BytesPerSecond >= 1024 ? $" · {AppUpdateService.FormatSize((long)progress.BytesPerSecond)}/s" : "";
+        return $"{prefix} · {size}{speed}";
+    }
+
+    private async void OnCheckUpdatesClick(object sender, RoutedEventArgs args)
+    {
+        await App.Services.Updates.CheckAsync();
+    }
+
+    private async void OnDownloadUpdateClick(object sender, RoutedEventArgs args)
+    {
+        await App.Services.Updates.DownloadAsync();
+    }
+
+    private void OnCancelDownloadClick(object sender, RoutedEventArgs args)
+    {
+        App.Services.Updates.CancelDownload();
+    }
+
+    private async void OnRestartAndUpdateClick(object sender, RoutedEventArgs args)
+    {
+        AppUpdateService updates = App.Services.Updates;
+        if (updates.ResolveInstallRoot(out string reason) is null)
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "无法自动替换当前目录",
+                Content = reason + "\n\n新版本安装包已下载并通过 SHA256 校验，可打开下载目录手动替换。",
+                PrimaryButtonText = "打开下载目录",
+                CloseButtonText = "知道了",
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                if (!string.IsNullOrWhiteSpace(updates.ReadyZipPath) && File.Exists(updates.ReadyZipPath))
+                    FileActions.OpenExportFolder(updates.ReadyZipPath);
+                else
+                    OpenDirectory(updates.ReadyPackageRoot ?? updates.UpdatesRoot);
+            }
+            return;
+        }
+
+        bool busy = App.Services.Task.ShowStop || App.Services.Exports.IsExporting || App.Services.Task.IsExporting;
+        if (busy)
+        {
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "当前有任务正在进行",
+                Content = "正在提取题目或导出文件。现在重启更新会中断当前任务（已保存的题目不会丢失），确认继续吗？",
+                PrimaryButtonText = "仍然重启并更新",
+                CloseButtonText = "稍后再更新",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+        }
+
+        if (!updates.TryStartInstall(out string error))
+        {
+            SetStatus(error);
+            UpdateErrorText.Text = error;
+            UpdateErrorText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        App.MainWindow?.Close();
+    }
+
+    private void OnOpenReleasePageClick(object sender, RoutedEventArgs args)
+    {
+        string? url = App.Services.Updates.Available?.ReleasePageUrl;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        SetStatus(FileActions.TryOpen(url, out string error) ? "已打开发布页" : "打开发布页失败：" + error);
     }
 
     private static void SelectByTag(ComboBox comboBox, string value)
