@@ -16,6 +16,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $projectRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 
 if ([string]::IsNullOrWhiteSpace($GiteeRepo)) {
@@ -93,10 +94,16 @@ try {
 
     $api = "https://gitee.com/api/v5/repos/$GiteeRepo"
     $releaseId = $null
+    $respTemp = Join-Path $env:TEMP ("yunkao-gitee-resp-" + [Guid]::NewGuid().ToString("N") + ".json")
     try {
-        $existingRelease = Invoke-RestMethod -Uri "$api/releases/tags/$Tag?access_token=$Token" -Method Get
-        if ($existingRelease -and $existingRelease.id) { $releaseId = $existingRelease.id }
-    } catch { }
+        & curl.exe -s --fail -o $respTemp "$api/releases/tags/${Tag}?access_token=$Token"
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $respTemp)) {
+            $existingRelease = [IO.File]::ReadAllText($respTemp, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($existingRelease -and $existingRelease.id) { $releaseId = $existingRelease.id }
+        }
+    } catch { Write-Warning "Existing release lookup failed: $($_.Exception.Message)" } finally {
+        if (Test-Path -LiteralPath $respTemp) { Remove-Item -LiteralPath $respTemp -Force -ErrorAction SilentlyContinue }
+    }
 
     if (-not $releaseId) {
         Write-Host "Creating Gitee release $Tag..."
@@ -114,10 +121,16 @@ try {
     Write-Host "Gitee release id: $releaseId"
 
     $existingAssets = @()
+    $attachTemp = Join-Path $env:TEMP ("yunkao-gitee-attach-" + [Guid]::NewGuid().ToString("N") + ".json")
     try {
-        $attached = Invoke-RestMethod -Uri "$api/releases/$releaseId/attach_files?access_token=$Token&per_page=100" -Method Get
-        $existingAssets = @($attached | ForEach-Object { $_.name })
-    } catch { }
+        & curl.exe -sS --fail -o $attachTemp "$api/releases/$releaseId/attach_files?access_token=$Token&per_page=100" 2>$null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $attachTemp)) {
+            $attached = [IO.File]::ReadAllText($attachTemp, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            $existingAssets = @($attached | ForEach-Object { $_.name })
+        }
+    } catch { } finally {
+        if (Test-Path -LiteralPath $attachTemp) { Remove-Item -LiteralPath $attachTemp -Force -ErrorAction SilentlyContinue }
+    }
 
     foreach ($file in $uploadFiles) {
         $name = [IO.Path]::GetFileName($file)
