@@ -112,6 +112,7 @@ public sealed partial class DiagnosticsPage : Page
     private async Task<string> BuildReportAsync()
     {
         AppSettings settings = App.Services.Settings.Load();
+        App.Services.Task.ApplyAiSettings(settings);
         _ = App.Services.Settings.TryGetCredentialStoreStatus(out string credentialStatus);
         ExtractionSession session = App.Services.Workspace.Session;
         IReadOnlyList<ExportRecord> recentExports = await App.Services.History.GetExportsAsync(limit: 1);
@@ -140,6 +141,7 @@ public sealed partial class DiagnosticsPage : Page
         report.AppendLine($"页面 scrollWidth：{FormatMetric(workspace.PageScrollWidth)} CSS px");
         report.AppendLine($"页面 viewport：{FormatMetric(workspace.PageViewportWidth)} CSS px");
         report.AppendLine($"Worker：{(App.Services.Worker.IsRunning ? "运行中" : "未启动")}");
+        report.AppendLine($"AI 辅助：{App.Services.Task.AiStatus} · {App.Services.Task.AiDetail}");
         report.AppendLine($"本次任务：{session.Status} · {session.SavedCount} 题 · 进度 {session.Current}/{session.Total} · 重复 {session.DuplicateCount} · 异常 {session.ErrorCount} · AI 待处理 {session.AiPending} / 失败 {session.AiFailedCount}");
         report.AppendLine($"任务来源：{session.SourceUrl}");
         report.AppendLine($"最近导出：{latestExportText}");

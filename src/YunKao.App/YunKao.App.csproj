@@ -50,6 +50,8 @@
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
     <Content Include="..\..\worker\*.py" Link="worker\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\modules\question_parser.py" Link="modules\question_parser.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
+    <Content Include="..\..\modules\answer_format.py" Link="modules\answer_format.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
+    <Content Include="..\..\modules\word_math.py" Link="modules\word_math.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\modules\exporter.py" Link="modules\exporter.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\worker\YunKao.Worker.exe" Link="worker\YunKao.Worker.exe" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" Condition="Exists('..\..\worker\YunKao.Worker.exe')" />
     <Content Include="Scripts\yunkao-bridge.js" CopyToOutputDirectory="PreserveNewest" />

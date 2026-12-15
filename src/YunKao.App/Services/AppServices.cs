@@ -55,6 +55,7 @@ public sealed class AppServices : IAsyncDisposable
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         AppSettings settings = Settings.Load();
+        Task.ApplyAiSettings(settings);
         MotionService.SetReduceMotion(settings.ReduceMotion);
         await History.InitializeAsync(cancellationToken).ConfigureAwait(false);
         InterruptedSessions = await History.GetInterruptedSessionsAsync(cancellationToken).ConfigureAwait(false);

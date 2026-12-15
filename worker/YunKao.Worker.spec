@@ -12,7 +12,7 @@ analysis = Analysis(
     [str(project_root / "worker" / "worker_main.py")],
     pathex=[str(project_root)],
     binaries=[],
-    datas=[],
+    datas=[(str(project_root / "VERSION"), ".")],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

@@ -73,6 +73,28 @@ class ParserFixtureTests(unittest.TestCase):
         self.assertIn("导出使用独立快照", question["answer"])
         self.assertIn("长题干不得被截断", question["analysis"])
 
+    def test_placeholder_answers_only_match_whole_phrases(self):
+        from modules.ai_answer import should_use_ai
+
+        config = dict(ai_auto_fill_missing_answers=True, ai_api_key="test", ai_model="mock")
+        for kind in ("单选题", "判断题", "证明题", "计算题", "简答题", "填空题"):
+            for answer in ("略", "（ 略 ） 。", "正确答案：略", "答 案 略", "暂无答案", "待补充"):
+                with self.subTest(kind=kind, answer=answer):
+                    html = f'''<div class="practice_slide_content" data-answer="{answer}">
+                    <div class="practice_slide_title"><span class="type">{kind}</span></div>
+                    <span class="subjective-answer">{answer}</span></div>'''
+                    q = parse_active_question(html)
+                    self.assertFalse(q.get("answer"))
+                    self.assertTrue(should_use_ai(q, config))
+        for answer in ("市场策略", "忽略空气阻力", "x=2，过程略。", "0", "![img]<data:image/png;base64,AA==>"):
+            content = '<img src="data:image/png;base64,AA==">' if answer.startswith("![img]") else answer
+            html = f'''<div class="practice_slide_content" data-answer="略">
+              <div class="practice_slide_title"><span class="type">简答题</span></div>
+              <span class="answer-text">{content}</span></div>'''
+            q = parse_active_question(html)
+            self.assertEqual(q.get("answer"), answer)
+            self.assertFalse(should_use_ai(q, config))
+
 
 if __name__ == "__main__":
     unittest.main()

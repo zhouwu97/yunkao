@@ -184,47 +184,27 @@ public sealed class WebViewService : IAsyncDisposable
         }
     }
 
-    public async Task<string> GetActiveQuestionHtmlAsync(CancellationToken cancellationToken = default)
+    public async Task<ActiveQuestionPage?> ReadActiveQuestionAsync(CancellationToken cancellationToken)
     {
         EnsureAllowedPage();
-        const string script = "window.YunKaoBridge && window.YunKaoBridge.getActiveQuestionHtml ? window.YunKaoBridge.getActiveQuestionHtml() : '';";
+        const string script = "window.YunKaoBridge?.readQuestion() ?? null;";
         string result = await ExecuteScriptAsync(script, cancellationToken).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(result) || result == "null") return null;
+        using JsonDocument document = JsonDocument.Parse(result);
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        string html = root.GetProperty("html").GetString() ?? "";
+        string marker = root.GetProperty("marker").GetString() ?? "";
+        return html.Length == 0 || marker.Length == 0 ? null
+            : new ActiveQuestionPage(marker, ParseMarkerInt(root, "current"), ParseMarkerInt(root, "total"), html);
+    }
+
+    public async Task<string> AdvanceQuestionAsync(Guid id, ActiveQuestionPage page, CancellationToken cancellationToken)
+    {
+        EnsureAllowedPage();
+        string request = JsonSerializer.Serialize(new { id, marker = page.Marker, current = page.Current });
+        string result = await ExecuteScriptAsync($"window.YunKaoBridge?.advance({request});", cancellationToken).ConfigureAwait(true);
         return DeserializeScriptString(result);
-    }
-
-    public async Task<bool> ClickNextAsync(CancellationToken cancellationToken = default)
-    {
-        EnsureAllowedPage();
-        string result = await ExecuteScriptAsync("window.YunKaoBridge && window.YunKaoBridge.next();", cancellationToken).ConfigureAwait(true);
-        return DeserializeScriptBoolean(result);
-    }
-
-    public async Task<string> ReadQuestionMarkerAsync(CancellationToken cancellationToken = default)
-    {
-        QuestionMarkerSnapshot state = await ReadQuestionMarkerStateAsync(cancellationToken).ConfigureAwait(true);
-        return state.Marker;
-    }
-
-    public async Task<QuestionMarkerSnapshot> ReadQuestionMarkerStateAsync(CancellationToken cancellationToken = default)
-    {
-        EnsureAllowedPage();
-        const string script = "window.YunKaoBridge && window.YunKaoBridge.readMarker ? window.YunKaoBridge.readMarker() : null;";
-        string result = await ExecuteScriptAsync(script, cancellationToken).ConfigureAwait(true);
-        if (string.IsNullOrWhiteSpace(result) || result == "null") return QuestionMarkerSnapshot.Empty;
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(result);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return QuestionMarkerSnapshot.Empty;
-            JsonElement root = document.RootElement;
-            string marker = root.TryGetProperty("marker", out JsonElement m) ? m.GetString() ?? "" : "";
-            int current = ParseMarkerInt(root, "current");
-            int total = ParseMarkerInt(root, "total");
-            return new QuestionMarkerSnapshot(marker, current, total);
-        }
-        catch
-        {
-            return QuestionMarkerSnapshot.Empty;
-        }
     }
 
     private static int ParseMarkerInt(JsonElement root, string property)
@@ -637,11 +617,6 @@ public sealed class WebViewService : IAsyncDisposable
         catch { return result; }
     }
 
-    private static bool DeserializeScriptBoolean(string result)
-    {
-        return bool.TryParse(result.Trim(), out bool value) && value;
-    }
-
     private sealed class RecoveryWaiters
     {
         public TaskCompletionSource<bool> Navigation { get; } = CreateSource();
@@ -664,10 +639,7 @@ public sealed class WebViewService : IAsyncDisposable
     }
 }
 
-public readonly record struct QuestionMarkerSnapshot(string Marker, int Current, int Total)
-{
-    public static QuestionMarkerSnapshot Empty { get; } = new("", 0, 0);
-}
+public sealed record ActiveQuestionPage(string Marker, int Current, int Total, string Html);
 
 public sealed class WebViewInitializationException(string message, Exception innerException)
     : Exception(message, innerException);

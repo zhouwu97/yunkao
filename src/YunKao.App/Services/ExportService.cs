@@ -29,6 +29,10 @@ public sealed class ExportService(PythonWorkerClient worker) : IAsyncDisposable
     public event EventHandler<bool>? ExportingChanged;
     public bool IsExporting => _exportGate.CurrentCount == 0;
 
+    // PDF、DOCX 的练习版也在文末附有参考答案。
+    public static bool WritesAnswers(string format, bool includeAnswers)
+        => includeAnswers || NormalizeFormat(format) is "docx" or "pdf";
+
     public async Task<ExportResult> ExportAsync(
         ExportRequest request,
         CancellationToken cancellationToken = default)

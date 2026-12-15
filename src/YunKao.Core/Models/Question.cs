@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace YunKao.Core.Models;
 
@@ -46,7 +47,20 @@ public sealed class Question
     public string Chapter { get; set; } = "";
 
     [JsonIgnore]
-    public bool HasAnswer => !string.IsNullOrWhiteSpace(Answer);
+    public bool HasAnswer => !AnswerPolicy.IsPlaceholder(Answer);
+
+    public void ApplyAiResult(AiResult result)
+    {
+        if (HasAnswer || AnswerPolicy.IsPlaceholder(result.Answer)) return;
+        Answer = result.Answer;
+        AnswerSource = "ai";
+        AnswerConfidence = result.Confidence;
+        if (AnswerPolicy.IsPlaceholder(Analysis) && !AnswerPolicy.IsPlaceholder(result.Analysis))
+        {
+            Analysis = result.Analysis;
+            AnalysisSource = "ai";
+        }
+    }
 
     public Question Clone()
     {
@@ -66,6 +80,24 @@ public sealed class Question
             Course = Course,
             Chapter = Chapter,
         };
+    }
+}
+
+// 也用于旧版快照。与 modules/answer_format.py 一样，只认整条占位语。
+public static partial class AnswerPolicy
+{
+    [GeneratedRegex(@"[\s\u200b\ufeff()（）【】\[\]]")]
+    private static partial Regex Decoration();
+
+    [GeneratedRegex(@"^(?:(?:正确|参考|标准)?答案|解答|答|解|解析|证明|过程)?[:：]?(?:略|省略|略去|见解析|详见解析|暂无(?:答案)?|未知|未提供(?:答案)?|无(?:答案)?|待补充|未填写)$")]
+    private static partial Regex Placeholder();
+
+    public static bool IsPlaceholder(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        if (text.Contains("![img]<", StringComparison.Ordinal)) return false;
+        string compact = Decoration().Replace(text, "").TrimEnd('。', '．', '.', '！', '!', '；', ';', '…');
+        return compact.Length == 0 || Placeholder().IsMatch(compact);
     }
 }
 

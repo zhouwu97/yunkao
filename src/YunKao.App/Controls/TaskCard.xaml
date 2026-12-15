@@ -78,6 +78,9 @@
             </TextBlock>
             <TextBlock Text="{x:Bind ViewModel.ExportStateText, Mode=OneWay}" HorizontalAlignment="Right" FontSize="12" Visibility="{x:Bind ViewModel.IsExporting, Mode=OneWay}" Foreground="{ThemeResource TextAccentBrush}" />
           </Grid>
+          <Button Content="取消等待，继续补答" Command="{x:Bind ViewModel.CancelExportWaitCommand}"
+                  Visibility="{x:Bind ViewModel.WaitingForAnswers, Mode=OneWay}"
+                  Style="{StaticResource SidebarButtonStyle}" HorizontalAlignment="Stretch" />
           <Grid ColumnSpacing="6">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />

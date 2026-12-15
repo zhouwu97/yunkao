@@ -82,7 +82,7 @@ public sealed partial class ExportPage : Page
     private async void OnReExportClick(object sender, RoutedEventArgs args)
     {
         if (!TryGetRecord(sender, out ExportRecord record)) return;
-        if (_reExporting || App.Services.Exports.IsExporting)
+        if (_reExporting || App.Services.Exports.IsExporting || App.Services.Task.IsExporting || App.Services.Task.WaitingForAnswers)
         {
             ViewModel.StatusText = "已有文件正在导出，请等待完成。";
             return;
@@ -99,16 +99,26 @@ public sealed partial class ExportPage : Page
 
             AppSettings settings = App.Services.Settings.Load();
             string format = NormalizeFormat(record.Format);
+            bool writesAnswers = ExportService.WritesAnswers(format, record.IncludeAnswers);
+            IReadOnlyList<Question> questions = snapshot.Questions;
+            if (App.Services.Coordinator is { } coordinator
+                && Guid.TryParse(record.SessionId, out Guid sessionId) && sessionId == coordinator.Session.SessionId
+                && coordinator.Session.SavedCount > 0)
+            {
+                ViewModel.StatusText = "正在准备当前任务的答案，补答完成后会自动导出…";
+                questions = await coordinator.PrepareExportAsync(sessionId, writesAnswers);
+            }
+            int missing = writesAnswers ? questions.Count(q => !q.HasAnswer) : 0;
             string directory = string.IsNullOrWhiteSpace(settings.DefaultExportDirectory)
                 ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
                 : settings.DefaultExportDirectory;
             string path = ExportPathGenerator.CreateUniquePath(directory, settings.ExportPrefix, format);
-            ViewModel.StatusText = $"正在重新导出 {snapshot.Questions.Count} 题…";
+            ViewModel.StatusText = $"正在重新导出 {questions.Count} 题…";
             ExportResult result = await App.Services.Exports.ExportAsync(
                 new ExportRequest(
                     format,
                     path,
-                    snapshot.Questions.Select(question => question.Clone()).ToArray(),
+                    questions,
                     record.IncludeAnswers,
                     Watermark: true));
             await App.Services.History.SaveExportAsync(new ExportRecord(
@@ -121,12 +131,16 @@ public sealed partial class ExportPage : Page
                 snapshot.SessionId,
                 record.IncludeAnswers));
             await LoadAsync(reset: true);
-            ViewModel.StatusText = "重新导出完成：" + result.FilePath;
+            ViewModel.StatusText = missing > 0 ? $"已导出，还有 {missing} 题缺答案，可恢复任务后补全。" : "重新导出完成：" + result.FilePath;
             App.Services.Notifications.Show(new WorkspaceBannerInfo(
-                $"重新导出完成 · {result.QuestionCount} 题", result.FilePath,
-                InfoBarSeverity.Success, "打开文件夹", () => FileActions.OpenExportFolder(result.FilePath), ReturnToWorkspace: false));
+                $"重新导出完成 · {result.QuestionCount} 题", ViewModel.StatusText,
+                missing > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success, "打开文件夹", () => FileActions.OpenExportFolder(result.FilePath), ReturnToWorkspace: false));
             if (settings.AutoOpenAfterExport && !FileActions.TryOpen(result.FilePath, out string error))
                 ViewModel.StatusText = "文件已生成，未能自动打开：" + error + "。路径：" + result.FilePath;
+        }
+        catch (OperationCanceledException)
+        {
+            ViewModel.StatusText = "已取消本次导出。";
         }
         catch (Exception exception)
         {

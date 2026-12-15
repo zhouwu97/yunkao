@@ -150,7 +150,7 @@ def export_to_markdown(questions, file_path, include_answers=True):
             elif q.get('answer'):
                 answer_title = get_export_label(q, "answer")
                 f.write(f"\n**{answer_title}**\n{normalize_markdown_images(q['answer'])}\n")
-            if include_answers and q.get('analysis'):
+            if include_answers and (q.get('analysis') or '').strip():
                 analysis_title = get_export_label(q, "analysis")
                 analysis = normalize_ai_content(q['analysis'], q.get("analysis_source"))
                 f.write(f"\n**{analysis_title}**\n{normalize_markdown_images(analysis)}\n")
@@ -177,7 +177,7 @@ def export_to_txt(questions, file_path, include_answers=True):
                 ans_txt = strip_image_markers(q['answer'])
                 answer_title = get_export_label(q, "answer")
                 f.write(f"\n  {answer_title}: {ans_txt}\n")
-            if include_answers and q.get('analysis'):
+            if include_answers and (q.get('analysis') or '').strip():
                 analysis = normalize_ai_content(q['analysis'], q.get("analysis_source"))
                 ana_txt = strip_image_markers(analysis)
                 f.write(f"  {get_export_label(q, 'analysis')}: {ana_txt}\n")
@@ -313,86 +313,28 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                     # 可能是未知格式，暂时忽略
                     pass
                 
-                if url.startswith("data:image/svg+xml"):
-                    import urllib.parse
-                    import fitz  # PyMuPDF
-                    
-                    prefix, data = url.split(',', 1)
-                    if ';base64' in prefix:
-                        import base64
-                        data += '=' * (-len(data) % 4)
-                        svg_content = base64.b64decode(data).decode('utf-8')
-                    else:
-                        svg_content = urllib.parse.unquote(data)
-                        
+                if url.lower().startswith("data:image/svg+xml"):
+                    from modules.word_math import decode_svg, rasterize_svg, word_equation
+
                     try:
-                        # 使用 PyMuPDF 将 SVG 渲染为 PNG
-                        # 强力修复 MathJax SVG 尺寸过大问题 (PyMuPDF 无法识别 ex/em 单位，会回退到 viewBox 导致巨大化)
-                        svg_width_pt, svg_height_pt = None, None
-                        
-                        try:
-                            w_match = re.search(r'width="([0-9.]+)(ex|em|px|pt)"', svg_content)
-                            h_match = re.search(r'height="([0-9.]+)(ex|em|px|pt)"', svg_content)
-                            if w_match:
-                                val, unit = float(w_match.group(1)), w_match.group(2)
-                                if unit == 'ex': svg_width_pt = val * 8.0
-                                elif unit == 'em': svg_width_pt = val * 16.0
-                                elif unit == 'px': svg_width_pt = val * 0.75
-                                elif unit == 'pt': svg_width_pt = val
-                            if h_match:
-                                val, unit = float(h_match.group(1)), h_match.group(2)
-                                if unit == 'ex': svg_height_pt = val * 8.0
-                                elif unit == 'em': svg_height_pt = val * 16.0
-                                elif unit == 'px': svg_height_pt = val * 0.75
-                                elif unit == 'pt': svg_height_pt = val
-                        except Exception as e:
-                            pass
-                            
-                        # 获取 SVG 原始定义的物理宽高 (作为备选)
-                        doc = fitz.open("svg", svg_content.encode('utf-8'))
-                        if svg_width_pt is None: svg_width_pt = doc[0].rect.width
-                        if svg_height_pt is None: svg_height_pt = doc[0].rect.height
-                        
-                        # 高清渲染 (300dpi)
-                        pix = doc[0].get_pixmap(alpha=True, dpi=300)
-                        image_stream = BytesIO(pix.tobytes("png"))
-                        run = current_p.add_run()
-                        image_width_pt, image_height_pt = calculate_contained_point_size(
-                            svg_width_pt,
-                            svg_height_pt,
-                        )
-                        run.add_picture(
-                            image_stream,
-                            width=Pt(image_width_pt),
-                            height=Pt(image_height_pt),
-                        )
-                        
-                        # 优先使用 HTML style 提取到的对齐信息
-                        if align_val is not None:
-                            apply_w_position(run, align_val, align_unit)
+                        svg = decode_svg(url)
+                        equation = word_equation(svg)
+                        if equation is not None:
+                            current_p._p.append(equation)
                         else:
-                            # 尝试解析 SVG 的 vertical-align 以精准对齐 baseline
-                            try:
-                                v_align_match = re.search(r'vertical-align:\s*([-0-9.]+)ex', svg_content)
-                                height_match = re.search(r'height="([0-9.]+)ex"', svg_content)
-                                if v_align_match and height_match:
-                                    v_align_ex = float(v_align_match.group(1))
-                                    height_ex = float(height_match.group(1))
-                                    if height_ex > 0:
-                                        offset_pt = (v_align_ex / height_ex) * svg_height_pt
-                                        from docx.oxml import OxmlElement
-                                        from docx.oxml.ns import qn
-                                        rPr = run._element.get_or_add_rPr()
-                                        position = OxmlElement('w:position')
-                                        position.set(qn('w:val'), str(int(offset_pt * 2)))
-                                        rPr.append(position)
-                            except Exception as e_offset:
-                                print("Failed to apply vertical-align offset:", e_offset, file=sys.stderr)
-                            
-                    except Exception as e:
-                        print(f"PyMuPDF failed to render SVG: {e}", file=sys.stderr)
-                        current_p.add_run("[图片加载失败]")
-                    
+                            png, width, height = rasterize_svg(svg, explicit_width_pt, explicit_height_pt)
+                            width, height = calculate_contained_point_size(width, height)
+                            run = current_p.add_run()
+                            run.add_picture(BytesIO(png), width=Pt(width), height=Pt(height))
+                            if align_val is not None:
+                                apply_w_position(run, align_val, align_unit)
+                            else:
+                                offset = re.search(rb"vertical-align:\s*([-0-9.]+)ex", svg)
+                                if offset:
+                                    apply_w_position(run, float(offset[1]) * 8, "pt")
+                    except Exception as error:
+                        print(f"SVG render failed: {type(error).__name__}", file=sys.stderr)
+                        current_p.add_run("[公式或图片无法显示]")
                     last_end = match.end()
                     continue
 
@@ -517,6 +459,17 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
     from docx.oxml.ns import qn
     from docx.oxml import parse_xml
     from docx.oxml.ns import nsdecls
+    # 用打印布局打开，避免沿用草稿视图。python-docx 模板默认使用 Word 2010 兼容模式。
+    settings = doc.settings.element
+    view = OxmlElement("w:view")
+    view.set(qn("w:val"), "print")
+    settings.insert(0, view)
+    zoom = settings.find(qn("w:zoom"))
+    if zoom is not None:
+        zoom.set(qn("w:percent"), "100")
+    for entry in settings.iter(qn("w:compatSetting")):
+        if entry.get(qn("w:name")) == "compatibilityMode":
+            entry.set(qn("w:val"), "15")
     style = doc.styles['Normal']
     style.font.name = '宋体'
     style._element.rPr.rFonts.set(qn('w:eastAsia'), '宋体')
@@ -631,7 +584,7 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                 add_rich_text_to_paragraph(p_ans, q['answer'])
 
             # 解析
-            if include_answers and q.get('analysis'):
+            if include_answers and (q.get('analysis') or '').strip():
                 p_ana = doc.add_paragraph()
                 run = p_ana.add_run(f"{get_export_label(q, 'analysis')}: ")
                 run.font.color.rgb = RGBColor(237, 125, 49) # 橙色
@@ -654,13 +607,13 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
             th.paragraph_format.space_before = Pt(6)
             th.add_run(f"{type_name}").bold = True
             for i, q in enumerate(section_questions, 1):
-                if not (q.get('answer') or q.get('analysis')):
+                if not (q.get('answer') or (q.get('analysis') or '').strip()):
                     continue
                 pa = doc.add_paragraph()
                 pa.add_run(f"{i}. ")
                 if q.get('answer'):
                     add_rich_text_to_paragraph(pa, q['answer'])
-                if q.get('analysis'):
+                if (q.get('analysis') or '').strip():
                     pa.add_run("　")
                     add_rich_text_to_paragraph(
                         pa, normalize_ai_content(q['analysis'], q.get("analysis_source")))

@@ -58,7 +58,7 @@ function loadBridge(activeSelector, { inactiveFirst = false, loginFields = null,
   vm.runInNewContext(
     fs.readFileSync(path.resolve(__dirname, '../src/YunKao.App/Scripts/yunkao-bridge.js'), 'utf8'),
     context);
-  return { bridge: context.window.YunKaoBridge, messages, active, receive: context.chrome.webview.receive };
+  return { bridge: context.window.YunKaoBridge, messages, active, receive: context.chrome.webview.receive, context };
 }
 
 test('all question operations use the same active root for question-content pages', () => {
@@ -124,4 +124,113 @@ test('next() returns false when next button is disabled or aria-disabled', () =>
   const { bridge: bridge2 } = loadBridge('.practice_slide_content', { nextButton: ariaDisabledButton });
   assert.equal(bridge2.next(), false);
   assert.equal(clicked, 0);
+});
+
+function practicePage(current = 44, loaded = 45, total = 62) {
+  const { bridge, active, context } = loadBridge('.practice_slide_content');
+  const state = { current, loaded, total, now: 0, lockedUntil: 0, clicks: [], absent: false };
+  context.Date = { now: () => state.now };
+  const slider = { animating: false, virtual: { slides: { get length() { return state.loaded; } } } };
+  active.closest = () => ({ swiper: slider });
+  const wrapper = {
+    querySelector() {
+      if (state.absent) return null;
+      active.dataset.questionid = 'q-' + state.current;
+      active.dataset.swiperSlideIndex = String(state.current - 1);
+      active.outerHTML = '<div>question ' + state.current + '</div>';
+      return active;
+    },
+  };
+  const button = direction => ({
+    classList: { contains: () => direction === 1 && state.current === state.loaded },
+    get style() { return { display: state.now < state.lockedUntil ? 'none' : 'block' }; },
+    click() {
+      state.clicks.push([state.current, direction]);
+      state.lockedUntil = state.now + 1000;
+      if (!state.ignored) state.current += direction;
+    },
+  });
+  context.document.querySelector = selector => {
+    if (selector === '#student_practice_swiper') return wrapper;
+    if (selector === '.swiper-pagination-current') return { textContent: String(state.pagination ?? state.current) };
+    if (selector === '#swiper-total') return { textContent: String(state.total) };
+    if (selector === '.swiper-button-next') return button(1);
+    if (selector === '.swiper-button-prev') return button(-1);
+    return null;
+  };
+  const request = n => ({ id: 'turn-' + n, marker: 'q-' + n, current: n });
+  return { bridge, state, slider, turn: n => bridge.advance(request(n)) };
+}
+
+test('waits on 44 for lazy loading, observes button cooldown and never skips 45 or 46', () => {
+  const { bridge, state, slider, turn } = practicePage();
+  assert.equal(turn(44), 'preloading');
+  state.now = 2900;
+  assert.equal(turn(44), 'preloading');
+  state.loaded = 60;
+  slider.animating = true;
+  assert.equal(turn(44), 'waiting');
+  assert.equal(bridge.readQuestion(), null);
+  slider.animating = false;
+  assert.equal(turn(44), 'clicked');
+  assert.equal(turn(44), 'moved');
+  assert.equal(turn(45), 'waiting');
+  state.now += 1100;
+  assert.equal(turn(45), 'clicked');
+  assert.equal(turn(45), 'moved');
+  assert.equal(bridge.readQuestion().marker, 'q-46');
+  assert.deepEqual(state.clicks, [[44, 1], [45, 1]]);
+});
+
+test('already stuck at 45 recovers once through the preceding slide and waits for 46', () => {
+  const { state, turn } = practicePage(45);
+  assert.equal(turn(45), 'preloading');
+  state.now = 5100;
+  assert.equal(turn(45), 'recovering');
+  state.now = 6300;
+  assert.equal(turn(45), 'preloading');
+  state.loaded = 60;
+  assert.equal(turn(45), 'clicked');
+  state.now += 1600;
+  assert.equal(turn(45), 'clicked');
+  assert.equal(turn(45), 'moved');
+  assert.deepEqual(state.clicks, [[45, -1], [44, 1], [45, 1]]);
+});
+
+test('a permanently missing batch does not loop back or click a disabled button', () => {
+  const { state, turn } = practicePage(45);
+  for (state.now = 0; state.now < 30000; state.now += 200) turn(45);
+  assert.deepEqual(state.clicks, [[45, -1], [44, 1]]);
+  assert.equal(state.current, 45);
+});
+
+test('a completed final batch and transient virtual slide redraws never trigger extra clicks', () => {
+  const { bridge, state, turn } = practicePage(45, 45, 45);
+  state.absent = true;
+  assert.equal(bridge.readQuestion(), null);
+  state.absent = false;
+  state.pagination = 44;
+  assert.equal(bridge.readQuestion(), null);
+  state.pagination = 45;
+  assert.equal(turn(45), 'end');
+  assert.deepEqual(state.clicks, []);
+});
+
+test('continuous extraction crosses 15, 30, 45 and 60, including one ignored click', () => {
+  const { bridge, state, turn } = practicePage(1, 15, 62);
+  const saved = [];
+  for (let n = 1; n <= state.total; n++) {
+    saved.push(bridge.readQuestion().marker);
+    const start = state.now;
+    let result;
+    do {
+      state.now += 200;
+      if (n === state.loaded - 1 && state.now - start > 1800) state.loaded = Math.min(state.total, state.loaded + 15);
+      state.ignored = n === 45 && !state.clicks.some(([at]) => at === 45);
+      result = turn(n);
+      assert.ok(state.now - start < 30000, 'timed out at ' + n);
+    } while (!['moved', 'end'].includes(result));
+    assert.equal(result, n === 62 ? 'end' : 'moved');
+  }
+  assert.deepEqual(saved, Array.from({ length: 62 }, (_, i) => 'q-' + (i + 1)));
 });

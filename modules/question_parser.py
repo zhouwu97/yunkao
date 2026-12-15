@@ -4,6 +4,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
+from modules.answer_format import is_placeholder_answer
 
 DEBUG = False  # 设为 True 开启判断题诊断日志
 
@@ -20,22 +21,6 @@ def _debug_file_path(filename):
     debug_dir = os.path.join(local_root, "YunKao", "debug")
     os.makedirs(debug_dir, exist_ok=True)
     return os.path.join(debug_dir, filename)
-
-
-PLACEHOLDER_ANSWERS = {"", "略", "暂无", "未知", "未提供", "无"}
-
-
-def is_placeholder_answer(answer_text):
-    text = (answer_text or "").strip()
-    if not text:
-        return True
-    normalized = re.sub(r"\s+", "", text)
-    if normalized in PLACEHOLDER_ANSWERS:
-        return True
-    for token in ("略", "待补充", "未填写", "暂无答案"):
-        if token in normalized:
-            return True
-    return False
 
 
 SKIPPED_TAGS = {"style", "script", "xml", "object", "meta", "link", "template", "noscript"}
@@ -199,7 +184,7 @@ def _extract_raw_answer(target, content_div):
     # 0. 优先取 data-answer（前端直接注入的正确答案，最可靠）
     if content_div is not None and content_div.has_attr("data-answer"):
         data_answer = str(content_div["data-answer"]).strip()
-        if data_answer:
+        if not is_placeholder_answer(data_answer):
             return data_answer
 
     # 1. .answer-text
@@ -208,13 +193,13 @@ def _extract_raw_answer(target, content_div):
         answer_text = extract_rich_text(answer_node).strip("\r\n")
 
     # 2. .practice_analysis .answer
-    if not answer_text:
+    if is_placeholder_answer(answer_text):
         answer_container = target.select_one(".practice_analysis .answer, .answer")
         if answer_container is not None:
             answer_text = extract_rich_text(answer_container)
             answer_text = re.sub(r"^正确答案[：:]?\s*", "", answer_text).strip("\r\n")
 
-    return answer_text
+    return "" if is_placeholder_answer(answer_text) else answer_text
 
 
 def _normalize_judgment_answer(answer_text, option_records):
@@ -415,10 +400,10 @@ def parse_active_question(html_content, base_url=None):
         "page_info": page_info,
         "marker": marker,
     }
-    if answer_text:
+    if not is_placeholder_answer(answer_text):
         question["answer"] = answer_text
         question["answer_source"] = "dom"
-    if analysis_text:
+    if analysis_text.strip():
         question["analysis"] = analysis_text
 
     return _resolve_question_images(question, base_url)

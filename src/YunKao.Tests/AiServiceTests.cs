@@ -7,6 +7,73 @@ namespace YunKao.Tests;
 
 public sealed class AiServiceTests
 {
+    private static AiRequestConfiguration MockConfig(bool images = false) => new()
+    {
+        BaseUrl = "https://api.example.com/v1", Model = "mock", ApiKey = "test", SupportsImages = images,
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Formula_prompt_includes_mathml_in_place_without_embedded_fonts_or_image_bytes(bool images)
+    {
+        const string math = "<math><mfrac><mn>1</mn><mi>x</mi></mfrac></math>";
+        string svg = $"<svg><!--MathML: {math}--><defs>embedded-font</defs></svg>";
+        var q = new Question
+        {
+            Title = $"设![img]<data:image/svg+xml;charset=utf8,{Uri.EscapeDataString(svg)}|w:30px>，求值",
+            Options = [$"A. ![img]<data:image/svg+xml;base64,{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(svg))}>"],
+            Answer = "略",
+            Analysis = "详见解析",
+        };
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"choices":[{"message":{"content":"{\"answer\":2,\"confidence\":\"0.95\"}"}}]}"""),
+        });
+        using var client = new HttpClient(handler);
+        var result = await new AiService(client).InferAsync(q, MockConfig(images), CancellationToken.None);
+        string prompt = handler.LastBody!.Value.GetProperty("messages")[1].GetProperty("content").GetString()!;
+        Assert.Contains($"设{math}，求值", prompt);
+        Assert.Contains($"A. {math}", prompt);
+        Assert.DoesNotContain("data:image", prompt);
+        Assert.DoesNotContain("embedded-font", prompt);
+        Assert.DoesNotContain("详见解析", prompt);
+        Assert.Equal("2", result.Answer);
+        Assert.Equal(0.95, result.Confidence);
+    }
+
+    [Theory]
+    [InlineData("略")]
+    [InlineData("（略）")]
+    [InlineData("")]
+    [InlineData("暂无答案")]
+    public async Task Missing_model_answer_is_a_failure_that_can_be_retried(string answer)
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                choices = new[] { new { message = new { content = System.Text.Json.JsonSerializer.Serialize(new { answer }) } } },
+            })),
+        });
+        using var client = new HttpClient(handler);
+        await Assert.ThrowsAsync<AiResponseException>(() =>
+            new AiService(client).InferAsync(new Question { Title = "测试" }, MockConfig(), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("""{"data":[{"id":" a "},{"id":"a"},null,{"id":12},{"id":"b"}]}""")]
+    [InlineData("""{"models":[{"name":"a"},{"name":"b"}]}""")]
+    [InlineData("""["a","b"," "]""")]
+    public async Task Model_list_preserves_order_and_discards_duplicates_and_invalid_entries(string json)
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        using var client = new HttpClient(handler);
+        var result = await new AiService(client).GetModelsAsync(MockConfig());
+        Assert.True(result.Success);
+        Assert.Equal(["a", "b"], result.Models);
+    }
+
     [Theory]
     [InlineData("https://www.cctrcloud.net/assets/question.png")]
     [InlineData("data:image/png;base64,aGVsbG8=")]
@@ -22,6 +89,8 @@ public sealed class AiServiceTests
             new AiRequestConfiguration { BaseUrl = "https://api.example.com/v1", Model = "vision", ApiKey = "test", SupportsImages = true },
             CancellationToken.None);
         var content = handler.LastBody!.Value.GetProperty("messages")[0].GetProperty("content");
+        Assert.DoesNotContain(imageUrl, content[0].GetProperty("text").GetString());
+        Assert.Contains("[图1]", content[0].GetProperty("text").GetString());
         Assert.Equal(imageUrl, content[1].GetProperty("image_url").GetProperty("url").GetString());
     }
 

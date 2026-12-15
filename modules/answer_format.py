@@ -10,6 +10,21 @@ import re
 
 ANSWER_PREFIX = re.compile(r'^\s*(?:正确答案|参考答案|标准答案|答案|(?i:correct\s+answer|answer))\s*(?:应该?|是|为|is)?\s*[:：]?\s*')
 IMAGE_MARKER = "![img]<"
+_PLACEHOLDER = re.compile(
+    r"(?:(?:正确|参考|标准)?答案|解答|答|解|解析|证明|过程)?[:：]?"
+    r"(?:略|省略|略去|见解析|详见解析|暂无(?:答案)?|未知|未提供(?:答案)?|无(?:答案)?|待补充|未填写)"
+)
+
+
+def is_placeholder_answer(answer_text):
+    """只匹配整条占位语，保留“策略”“忽略阻力”和附有实质答案的“过程略”说明。"""
+    if IMAGE_MARKER in (answer_text or ""):
+        return False
+    text = re.sub(r"[\s\u200b\ufeff]", "", answer_text or "")
+    text = re.sub(r"[()（）【】\[\]]", "", text).rstrip("。．.！!；;…")
+    return not text or bool(_PLACEHOLDER.fullmatch(text))
+
+
 LONG_TYPE_KEYWORDS = ("计算", "综合", "分析", "简答", "论述", "证明", "设计", "应用",
                       "编程", "写作", "作文", "翻译", "材料", "合成", "案例")
 
@@ -149,6 +164,8 @@ def align_ai_answers(questions):
     for question in questions or []:
         fields = {key: clean_office_junk(question.get(key)) for key in ("title", "answer", "analysis")
                   if isinstance(question.get(key), str)}
+        if "analysis" in fields and is_placeholder_answer(fields["analysis"]):
+            fields["analysis"] = ""
         options = question.get("options") or []
         cleaned_options = [clean_office_junk(o) if isinstance(o, str) else o for o in options]
         if any(fields[k] != question.get(k) for k in fields) or cleaned_options != options:

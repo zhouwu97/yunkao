@@ -5,6 +5,78 @@ namespace YunKao.Tests;
 
 public sealed class ExtractionSessionTests
 {
+    [Theory]
+    [InlineData("", false)]
+    [InlineData(" ( 略 ) 。", false)]
+    [InlineData("【参考答案】：略…", false)]
+    [InlineData("暂无答案", false)]
+    [InlineData("见解析", false)]
+    [InlineData("0", true)]
+    [InlineData("解题策略", true)]
+    [InlineData("忽略阻力，得 x = 2，过程略。", true)]
+    [InlineData("![img]<data:image/png;base64,AA==>", true)]
+    public void Only_whole_placeholders_are_missing(string value, bool hasAnswer)
+        => Assert.Equal(hasAnswer, new Question { Answer = value }.HasAnswer);
+
+    [Fact]
+    public void Backfill_handles_restored_placeholders_and_preserves_existing_answers_and_analysis()
+    {
+        var session = new ExtractionSession();
+        var snapshot = CreateSnapshot("history", "已保存") with
+        {
+            Questions = [
+                new Question { QuestionId = "1", Answer = "答案：略。", Analysis = "原解析" },
+                new Question { QuestionId = "2", Answer = "A" },
+                new Question { QuestionId = "3", Analysis = "略" },
+            ],
+        };
+        Assert.True(session.Restore(snapshot));
+        var id = session.SessionId;
+        Assert.Empty(session.BeginAiBackfill(Guid.NewGuid()));
+        var batch = session.BeginAiBackfill(id);
+        Assert.Equal(["1", "3"], batch.Select(q => q.QuestionId));
+        Assert.Empty(session.BeginAiBackfill(id));
+        Assert.Equal(2, session.AiPending);
+        Assert.Equal(ExtractionStatus.Completing, session.Status);
+        var result = new AiResult { Answer = "2", Analysis = "计算过程", Confidence = 0.9 };
+        foreach (var question in batch)
+        {
+            Assert.True(session.TryUpdateQuestion(id, question, q => q.ApplyAiResult(result)));
+            Assert.True(session.CompleteAiTask(id, true));
+        }
+        Assert.Equal(ExtractionStatus.Paused, session.Status);
+        Assert.Equal(0, session.AiPending);
+        Assert.Equal("原解析", session.Questions[0].Analysis);
+        Assert.Equal("dom", session.Questions[0].AnalysisSource);
+        Assert.Equal("ai", session.Questions[0].AnswerSource);
+        Assert.Equal("A", session.Questions[1].Answer);
+        Assert.Equal("计算过程", session.Questions[2].Analysis);
+        Assert.Equal("ai", session.Questions[2].AnalysisSource);
+        Assert.Equal(0.9, session.Questions[2].AnswerConfidence);
+        Assert.Empty(session.BeginAiBackfill(id));
+        Assert.True(session.ResumeRestored());
+    }
+
+    [Fact]
+    public void Backfill_can_retry_failures_and_stop_without_reviving_late_callbacks()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        var q = new Question { Title = "待补全", Answer = "略" };
+        session.TryAddQuestion(id, q);
+        Assert.Empty(session.BeginAiBackfill(id));
+        session.Complete();
+        Assert.Single(session.BeginAiBackfill(id));
+        session.CompleteAiTask(id, false);
+        Assert.Equal(ExtractionStatus.Completed, session.Status);
+        Assert.Equal(1, session.AiFailedCount);
+        Assert.Single(session.BeginAiBackfill(id));
+        Assert.True(session.Stop());
+        Assert.False(session.TryUpdateQuestion(id, q, x => x.Answer = "迟到的答案"));
+        Assert.Equal(0, session.AiPending);
+        Assert.Equal("略", session.Questions[0].Answer);
+    }
+
     [Fact]
     public void ContinueStopped_preserves_questions_progress_and_deduplication()
     {
@@ -123,6 +195,62 @@ public sealed class ExtractionSessionTests
         Assert.Equal(0, session.AiPending);
         Assert.False(session.TryAddQuestion(oldSessionId, new Question { Title = "旧回调题目" }));
         Assert.False(session.DecrementAiPending(oldSessionId));
+    }
+
+    [Fact]
+    public async Task Export_waits_for_the_six_pending_answers_in_a_paused_ten_question_task()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start(total: 22);
+        var items = Enumerable.Range(1, 10).Select(n =>
+            new Question { QuestionId = n.ToString(), Answer = n <= 4 ? "已有" : "", Analysis = n <= 4 ? "" : "略" }).ToArray();
+        foreach (var item in items) session.TryAddQuestion(id, item);
+        session.Pause();
+        var requests = items.Skip(4).Select(_ => new TaskCompletionSource()).ToArray();
+        var export = session.GetExportQuestionsAsync(id, Task.WhenAll(requests.Select(t => t.Task)), CancellationToken.None);
+        for (int i = 5; i >= 0; i--)
+        {
+            Assert.False(export.IsCompleted);
+            session.TryUpdateQuestion(id, items[i + 4], q =>
+                q.ApplyAiResult(new AiResult { Answer = "补答", Analysis = "已解析" }));
+            requests[i].SetResult();
+        }
+        var result = await export;
+        Assert.Equal(10, result.Count);
+        Assert.All(result, q => Assert.True(q.HasAnswer));
+        Assert.Equal(6, result.Count(q => q.AnswerSource == "ai" && q.Analysis == "已解析"));
+    }
+
+    [Fact]
+    public async Task Export_keeps_the_clicked_range_while_extraction_continues_and_does_not_mutate_history()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        session.TryAddQuestion(id, new Question { QuestionId = "1", Answer = "对" });
+        var pending = new TaskCompletionSource();
+        var export = session.GetExportQuestionsAsync(id, pending.Task, CancellationToken.None);
+        session.TryAddQuestion(id, new Question { QuestionId = "2" });
+        pending.SetResult();
+        Assert.Single(await export).Answer = "改写";
+        Assert.Equal("对", session.Questions[0].Answer);
+    }
+
+    [Fact]
+    public async Task Cancelled_export_or_task_change_never_exports_a_different_session()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        session.TryAddQuestion(id, new Question { QuestionId = "1" });
+        var pending = new TaskCompletionSource();
+        using var cts = new CancellationTokenSource();
+        var cancelled = session.GetExportQuestionsAsync(id, pending.Task, cts.Token);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        Assert.False(pending.Task.IsCompleted);
+        var switched = session.GetExportQuestionsAsync(id, pending.Task, CancellationToken.None);
+        session.Clear();
+        pending.SetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => switched);
     }
 
     [Fact]

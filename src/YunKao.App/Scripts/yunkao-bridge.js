@@ -13,6 +13,9 @@
     ".practice_slide_content, .question-content, .exam-item, .exam_question, .subject_item";
 
   function findActiveQuestionRoot() {
+    const practice = document.querySelector("#student_practice_swiper");
+    // 虚拟列表重绘时，不能把前一张缓存的题当成当前题。
+    if (practice) return practice.querySelector(".swiper-slide-active");
     return document.querySelector(".swiper-slide-active") || document.querySelector(QUESTION_ROOT_SELECTOR);
   }
 
@@ -40,6 +43,9 @@
     const totalText = total ? total.textContent.trim() : "";
     const title = active.querySelector(".practice_slide_title, .title, .txt");
     const titleText = title ? title.textContent.replace(/\s+/g, " ").trim() : "";
+    const index = active.dataset.swiperSlideIndex;
+    if (index != null && Number(currentText) > 0 && Number(index) + 1 !== Number(currentText)) return null;
+    if (!questionId && !titleText && !active.querySelector("img, svg, math")) return null;
     const marker = questionId || `${currentText}/${totalText}|${titleText}`;
     return { marker, questionId, current: currentText, total: totalText };
   }
@@ -63,27 +69,90 @@
     readyTimer = setTimeout(emitReady, 100);
   }
 
-  function isLoadingVisible() {
-    const loading = document.querySelector(".loading, .el-loading-mask, .ant-spin-spinning");
-    if (!loading) return false;
+  function visible(element) {
+    if (!element || element.hidden) return false;
     const style = typeof window.getComputedStyle === "function"
-      ? window.getComputedStyle(loading)
-      : loading.style;
-    if (!style) return false;
-    return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
+      ? window.getComputedStyle(element)
+      : element.style;
+    if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) return false;
+    return !element.getClientRects || element.getClientRects().length > 0;
+  }
+
+  function isLoadingVisible() {
+    const selector = ".loading, .el-loading-mask, .ant-spin-spinning, .swiperDisabled";
+    return document.querySelectorAll
+      ? Array.from(document.querySelectorAll(selector)).some(visible)
+      : visible(document.querySelector(selector));
+  }
+
+  function availableButton(selector) {
+    const buttons = document.querySelectorAll ? document.querySelectorAll(selector) : [document.querySelector(selector)];
+    return Array.from(buttons).find(button => visible(button) && !button.disabled
+      && !button.classList?.contains("swiper-button-disabled")
+      && button.getAttribute?.("aria-disabled") !== "true");
+  }
+
+  function slider() {
+    return findActiveQuestionRoot()?.closest?.(".swiper-container, .swiper")?.swiper;
   }
 
   function next() {
-    if (isLoadingVisible()) return false;
-    const button = document.querySelector(
-      ".swiper-button-next:not(.swiper-button-disabled), .next-question, [data-action='next'], button[aria-label*='下一']"
-    );
-    if (!button || button.disabled) return false;
-    if (typeof button.getAttribute === "function" && button.getAttribute("aria-disabled") === "true") {
-      return false;
-    }
+    if (isLoadingVisible() || slider()?.animating) return false;
+    const button = availableButton(document.querySelector("#student_practice_swiper")
+      ? ".swiper-button-next" : ".swiper-button-next, .next-question, [data-action='next'], button[aria-label*='下一']");
+    if (!button) return false;
     button.click();
     return true;
+  }
+
+  function readQuestion() {
+    if (slider()?.animating) return null;
+    const state = readMarker();
+    return state ? { ...state, html: getActiveQuestionHtml() } : null;
+  }
+
+  // 每轮只操作同一道题。由宿主轮询，暂停或停止后没有遗留定时器继续点击。
+  let turn = null;
+  function advance(request) {
+    const now = Date.now();
+    if (turn?.id !== request.id) {
+      turn = { id: request.id, started: now, backAt: null, clicks: 0, retryAt: 0 };
+    }
+    const state = readMarker();
+    const swiper = slider();
+    if (!state || swiper?.animating) return "waiting";
+    const current = Number(state.current);
+    const total = Number(state.total);
+    const loaded = swiper?.virtual?.slides?.length
+      || Number(document.querySelector(".swiper-pagination-total")?.textContent);
+    const returning = turn.backAt !== null && current === request.current - 1;
+    if (!returning && (state.marker !== request.marker ||
+        (request.current > 0 && current > 0 && current !== request.current))) return "moved";
+    if (total > 0 && current >= total) return "end";
+    if (isLoadingVisible() || now < turn.retryAt) return "waiting";
+
+    // 练习页在倒数第二题的动画结束后追加下一批。总题数和已加载数是两套计数。
+    const batch = document.querySelector("#student_practice_swiper") && loaded > 1 && loaded < total;
+    if (batch && current === loaded - 1 && now - (turn.backAt ?? turn.started) < 4500)
+      return "preloading";
+    if (batch && current === loaded) {
+      // 到达已加载末题仍未追加时，只回退一次以重新触发页面自身的预加载。
+      if (turn.backAt === null && current === request.current && now - turn.started >= 5000) {
+        const previous = availableButton(".swiper-button-prev");
+        if (previous) {
+          turn.backAt = now;
+          turn.retryAt = now + 500;
+          turn.clicks = 0;
+          previous.click();
+          return "recovering";
+        }
+      }
+      return "preloading";
+    }
+    if (turn.clicks >= 3 || !next()) return "waiting";
+    turn.clicks++;
+    turn.retryAt = now + 1500;
+    return "clicked";
   }
 
   function setValue(selector, value) {
@@ -123,6 +192,8 @@
 
   window.YunKaoBridge = {
     next,
+    readQuestion,
+    advance,
     emitReady,
     getPageState,
     checkPracticeState,

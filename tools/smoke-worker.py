@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from urllib.parse import quote
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +62,10 @@ def smoke(worker: Path) -> dict:
                     return message["result"]
 
             try:
-                assert call("health")["status"] == "ready"
+                health = call("health")
+                assert health["status"] == "ready"
+                expected = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip()
+                assert health["version"] == f"{expected}-worker", "Worker 与发布版本不一致"
                 questions = []
                 for fixture in ("single", "multiple", "judgment", "image", "mathjax", "long"):
                     question = call("parseQuestion", {
@@ -115,6 +119,31 @@ def smoke(worker: Path) -> dict:
                     pdf_engine = "browser" if "Skia" in (pdf.metadata.get("producer") or "") else "office"
                 exports += 1
 
+                # 覆盖发布包中解析“略”、加载 MathML 转换表及 SVG 渲染依赖的路径。
+                svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="20">'
+                       '<!--MathML: <math xmlns="http://www.w3.org/1998/Math/MathML">'
+                       '<mfrac><mn>1</mn><mi>x</mi></mfrac></math>-->'
+                       '<text x="1" y="15" font-size="16">1/x</text></svg>')
+                formula = 'data:image/svg+xml;charset=utf8,' + quote(svg)
+                parsed = call("parseQuestion", {"html": f'''
+                    <div class="practice_slide_content" data-answer="（略）">
+                      <div class="practice_slide_title"><span class="type">证明题</span>
+                      <span class="title">已知<img src="{formula}">，求解。</span></div>
+                    </div>'''})
+                assert not parsed.get("answer") and "![img]" in parsed["title"]
+                path = root / "formula.docx"
+                call("export", {"format": "docx", "filePath": str(path), "questions": [parsed]})
+                with zipfile.ZipFile(path) as archive:
+                    xml = archive.read("word/document.xml").decode()
+                    if "<m:oMath>" in xml or "<m:oMath " in xml:
+                        assert "<m:f>" in xml
+                        formula_engine = "OMML"
+                    else:
+                        from PIL import Image
+                        with archive.open("word/media/image1.png") as stream:
+                            assert Image.open(stream).convert("L").getextrema() == (0, 255)
+                        formula_engine = "PNG"
+
                 # An image failure must stay on stderr and leave framing usable.
                 broken = dict(question, title="图片容错 ![img]<data:image/png;base64,invalid>")
                 call("export", {"format": "docx", "filePath": str(root / "broken.docx"),
@@ -123,8 +152,9 @@ def smoke(worker: Path) -> dict:
                 call("shutdown")
                 process.wait(timeout=5)
                 assert process.returncode == 0
-                return {"worker": str(worker), "parsedFixtures": len(questions),
+                return {"worker": str(worker), "version": health["version"], "parsedFixtures": len(questions),
                         "answerAndPracticeExports": exports, "pdfEngine": pdf_engine,
+                        "wordFormula": formula_engine,
                         "imageFailureRecovery": "passed",
                         "shutdown": "passed"}
             finally:

@@ -211,7 +211,7 @@
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="默认格式" Style="{StaticResource RowTitleStyle}" />
-                    <TextBlock Text="任务卡「导出题库」使用此格式；PDF 需要本机安装 Word 或 WPS" Style="{StaticResource RowDescriptionStyle}" />
+                    <TextBlock Text="任务卡「导出题库」使用此格式。PDF 优先使用 Edge 或 Chrome" Style="{StaticResource RowDescriptionStyle}" />
                   </StackPanel>
                   <ComboBox x:Name="ExportFormatCombo" AutomationProperties.Name="默认导出格式" Grid.Column="1" MinWidth="150" VerticalAlignment="Center" SelectionChanged="OnSelectionSettingChanged">
                     <ComboBoxItem Tag="PDF" Content="PDF" />
@@ -253,9 +253,10 @@
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="自动补全缺失答案" Style="{StaticResource RowTitleStyle}" />
-                    <TextBlock Text="缺少答案的题目会发送给所选服务商；结果需自行核对，导出时标明 AI 来源与置信度" Style="{StaticResource RowDescriptionStyle}" />
+                    <TextBlock Text="提取时将空答案和“略”等占位题发送给所选服务商。AI 答案会标明来源和置信度，请自行核对" Style="{StaticResource RowDescriptionStyle}" />
+                    <TextBlock x:Name="AiSetupHint" Visibility="Collapsed" Style="{StaticResource RowDescriptionStyle}" Foreground="{ThemeResource TextAccentBrush}" />
                   </StackPanel>
-                  <controls:LiquidGlassToggleSwitch x:Name="AiEnabledToggle" AutomationProperties.Name="自动补全缺失答案" Grid.Column="1" Toggled="OnSettingChanged" Style="{StaticResource RowToggleStyle}" />
+                  <controls:LiquidGlassToggleSwitch x:Name="AiEnabledToggle" AutomationProperties.Name="自动补全缺失答案" Grid.Column="1" Toggled="OnAiEnabledChanged" Style="{StaticResource RowToggleStyle}" />
                 </Grid>
                 <Rectangle Style="{StaticResource RowDividerStyle}" />
                 <Grid Style="{StaticResource RowGridStyle}">
@@ -275,13 +276,7 @@
                 <Grid Style="{StaticResource RowGridStyle}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                   <TextBlock Text="接口地址" VerticalAlignment="Center" Style="{StaticResource RowTitleStyle}" />
-                  <TextBox x:Name="AiBaseUrlBox" AutomationProperties.Name="AI 接口地址" Grid.Column="1" Width="320" VerticalAlignment="Center" PlaceholderText="https://.../v1" TextChanged="OnTextSettingChanged" />
-                </Grid>
-                <Rectangle Style="{StaticResource RowDividerStyle}" />
-                <Grid Style="{StaticResource RowGridStyle}">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                  <TextBlock Text="模型名称" VerticalAlignment="Center" Style="{StaticResource RowTitleStyle}" />
-                  <TextBox x:Name="AiModelBox" AutomationProperties.Name="模型名称" Grid.Column="1" Width="320" VerticalAlignment="Center" PlaceholderText="模型名称" TextChanged="OnTextSettingChanged" />
+                  <TextBox x:Name="AiBaseUrlBox" AutomationProperties.Name="AI 接口地址" Grid.Column="1" Width="320" VerticalAlignment="Center" PlaceholderText="https://.../v1" TextChanged="OnAiEndpointChanged" />
                 </Grid>
                 <Rectangle Style="{StaticResource RowDividerStyle}" />
                 <Grid Style="{StaticResource RowGridStyle}">
@@ -289,7 +284,7 @@
                   <TextBlock Text="API Key" VerticalAlignment="Center" Style="{StaticResource RowTitleStyle}" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <PasswordBox x:Name="AiKeyBox" Width="200" PasswordRevealMode="Hidden"
-                                 PlaceholderText="输入 API Key" AutomationProperties.Name="API Key" />
+                                 PlaceholderText="输入 API Key" AutomationProperties.Name="API Key" PasswordChanged="OnAiKeyChanged" />
                     <Button Content="保存" AutomationProperties.Name="保存 API Key" Click="OnSaveAiKeyClick" Style="{StaticResource SecondaryButtonStyle}" />
                     <Button Content="清除" Click="OnClearAiKeyClick" Style="{StaticResource SubtleButtonStyle}" />
                   </StackPanel>
@@ -298,16 +293,59 @@
                 <Grid Style="{StaticResource RowGridStyle}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="选择模型" Style="{StaticResource RowTitleStyle}" />
+                    <TextBlock x:Name="AiModelHint" Text="填好接口地址和 Key 后，点击“查询模型”" Style="{StaticResource RowDescriptionStyle}" AutomationProperties.LiveSetting="Polite" />
+                  </StackPanel>
+                  <Grid Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Button x:Name="ChooseModelButton" Width="244" HorizontalContentAlignment="Stretch"
+                            AutomationProperties.Name="选择已查询的模型" Click="OnChooseModelClick" Style="{StaticResource SecondaryButtonStyle}">
+                      <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AiModelName" Text="请选择模型" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="12" />
+                      </Grid>
+                    </Button>
+                    <Button x:Name="GetModelsButton" Grid.Column="1" Content="查询模型" Click="OnGetAiModelsClick" Style="{StaticResource SecondaryButtonStyle}" />
+                  </Grid>
+                </Grid>
+                <StackPanel x:Name="ModelPicker" Visibility="Collapsed" Padding="20,0,20,14" Spacing="8">
+                  <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBox x:Name="ModelFilter" PlaceholderText="搜索模型" AutomationProperties.Name="搜索可选模型"
+                             TextChanged="OnModelFilterChanged" />
+                    <Button Grid.Column="1" Content="收起" Click="OnCloseModelsClick" Style="{StaticResource SubtleButtonStyle}" />
+                  </Grid>
+                  <ListView x:Name="ModelChoices" MaxHeight="240" AutomationProperties.Name="可用模型列表"
+                            SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnModelItemClick"
+                            ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListView.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,6" />
+                      </DataTemplate>
+                    </ListView.ItemTemplate>
+                  </ListView>
+                  <TextBlock x:Name="NoModelMatch" Text="没有匹配的模型，请换个关键词或手动输入。" Visibility="Collapsed" Style="{StaticResource RowDescriptionStyle}" />
+                </StackPanel>
+                <Grid Padding="20,0,20,10" ColumnSpacing="8">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <TextBox x:Name="AiModelBox" Visibility="Collapsed" PlaceholderText="输入完整模型名称" AutomationProperties.Name="手动输入模型名称" TextChanged="OnManualModelChanged" />
+                  <Button x:Name="ManualModelButton" Grid.Column="1" Content="手动输入" Click="OnManualModelClick" Style="{StaticResource SubtleButtonStyle}" />
+                </Grid>
+                <Rectangle Style="{StaticResource RowDividerStyle}" />
+                <Grid Style="{StaticResource RowGridStyle}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="允许发送题目图片" Style="{StaticResource RowTitleStyle}" />
-                    <TextBlock Text="仅对支持视觉的模型生效" Style="{StaticResource RowDescriptionStyle}" />
+                    <TextBlock Text="图片需要支持视觉的模型。可读取的数学公式会作为文字发送" Style="{StaticResource RowDescriptionStyle}" />
                   </StackPanel>
                   <controls:LiquidGlassToggleSwitch x:Name="AiSupportsImagesToggle" AutomationProperties.Name="允许发送题目图片" Grid.Column="1" Toggled="OnSettingChanged" Style="{StaticResource RowToggleStyle}" />
                 </Grid>
                 <Rectangle Style="{StaticResource RowDividerStyle}" />
                 <StackPanel Padding="20,14" Spacing="10">
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Content="测试连接" Click="OnTestAiConnectionClick" Style="{StaticResource SecondaryButtonStyle}" />
-                    <Button Content="获取模型" Click="OnGetAiModelsClick" Style="{StaticResource SubtleButtonStyle}" />
+                    <Button x:Name="TestAiButton" Content="测试连接" Click="OnTestAiConnectionClick" Style="{StaticResource SecondaryButtonStyle}" />
+                    <Button x:Name="FillMissingButton" Content="补全当前任务" Click="OnFillMissingClick" Style="{StaticResource SecondaryButtonStyle}" />
                     <Button x:Name="ApplyPresetButton" Content="应用推荐配置" Click="OnApplyPresetClick" Visibility="Collapsed" Style="{StaticResource SubtleButtonStyle}" />
                   </StackPanel>
                   <TextBlock x:Name="AiTestResultText" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Style="{StaticResource SecondaryTextStyle}" FontSize="13" />
@@ -340,7 +378,7 @@
             <Grid Margin="0,0,0,10">
               <TextBlock Text="软件更新" AutomationProperties.HeadingLevel="Level2" Style="{StaticResource SectionTitleStyle}" Margin="4,0,0,0" VerticalAlignment="Center" />
               <Border HorizontalAlignment="Right" CornerRadius="10" Padding="10,3" Background="{ThemeResource AccentSoftBrush}">
-                <TextBlock x:Name="UpdateBadgeText" Text="v2.2.0" FontSize="12" Foreground="{ThemeResource TextAccentBrush}" />
+                <TextBlock x:Name="UpdateBadgeText" FontSize="12" Foreground="{ThemeResource TextAccentBrush}" />
               </Border>
             </Grid>
             <controls:GlassPanel Style="{StaticResource GlassGroupStyle}">
@@ -348,7 +386,7 @@
                 <Grid Style="{StaticResource RowGridStyle}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="CurrentVersionText" Text="当前版本 v2.2.0" Style="{StaticResource RowTitleStyle}" />
+                    <TextBlock x:Name="CurrentVersionText" Text="正在读取版本…" Style="{StaticResource RowTitleStyle}" />
                     <TextBlock x:Name="UpdateSummaryText" Text="尚未检查更新" Style="{StaticResource RowDescriptionStyle}" />
                   </StackPanel>
                   <Button x:Name="CheckUpdatesButton" Grid.Column="1" Content="检查更新" Click="OnCheckUpdatesClick" VerticalAlignment="Center" Style="{StaticResource SecondaryButtonStyle}" />

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Microsoft.UI.Dispatching;
+using YunKao.Core.Models;
 using YunKao.Core.Presentation;
 using YunKao.Core.Services;
 
@@ -11,6 +12,7 @@ public interface ITaskActions
     void Start();
     void TogglePause();
     void Stop();
+    void CancelExportWait();
     void Clear();
     void Restart();
     void RestoreInterrupted();
@@ -33,26 +35,28 @@ public sealed class TaskViewModel : ObservableObject
     private TaskSnapshot _snapshot;
     private int _current;
     private int _total;
-    private int _aiPending;
+    private AiProgress _aiProgress;
     private bool _isStarting;
     private bool _isExporting;
+    private int _waitingAnswerCount;
     private string _exportStateText = "待机";
     private bool _practiceMode;
     private int? _interruptedCount;
-    private string _aiStatus = "未启用";
-    private string _aiDetail = "缺少答案时自动补全，可在设置中开启";
+    private AppSettings _settings = new();
+    private AiPresentation _ai = new("读取中", "");
 
     public TaskViewModel()
     {
         PrimaryCommand = new RelayCommand(ExecutePrimary, () => !_isStarting && _presentation.IsActionEnabled && _actions is not null
-            && !(_isExporting && _presentation.PrimaryAction == TaskPrimaryAction.Export));
+            && (_presentation.PrimaryAction != TaskPrimaryAction.Export || CanExport));
         StopCommand = new RelayCommand(() => _actions?.Stop(), () => _presentation.ShowStop);
+        CancelExportWaitCommand = new RelayCommand(() => _actions?.CancelExportWait());
         ClearCommand = new RelayCommand(() => _actions?.Clear(), () => !_isStarting && _presentation.CanClear);
         RestartCommand = new RelayCommand(() => _actions?.Restart(), () => !_isStarting && _presentation.CanRestart);
         RestoreCommand = new RelayCommand(() => _actions?.RestoreInterrupted(), () => !_isStarting && _interruptedCount is > 0);
         ExportCommand = new RelayCommand(
             parameter => _actions?.Export(parameter?.ToString() ?? "pdf"),
-            _ => HasQuestions && !_isExporting);
+            _ => CanExport);
     }
 
     public DispatcherQueue? Dispatcher { get; set; }
@@ -61,6 +65,7 @@ public sealed class TaskViewModel : ObservableObject
 
     public RelayCommand PrimaryCommand { get; }
     public RelayCommand StopCommand { get; }
+    public RelayCommand CancelExportWaitCommand { get; }
     public RelayCommand ClearCommand { get; }
     public RelayCommand RestartCommand { get; }
     public RelayCommand RestoreCommand { get; }
@@ -70,7 +75,11 @@ public sealed class TaskViewModel : ObservableObject
     public string Glyph => _presentation.Glyph;
     public string StateText => _presentation.StateText;
     public string StepText => _presentation.StepText;
-    public string HintText => _presentation.HintText;
+    public string HintText => WaitingForAnswers
+        ? $"正在等待 AI 补答 {_waitingAnswerCount} 题，完成后自动导出"
+        : AiPending > 0
+        ? $"AI 还需处理 {AiPending} 题。现在导出答案版会等补答完成"
+        : _presentation.HintText;
     public string ActionLabel
     {
         get
@@ -93,16 +102,17 @@ public sealed class TaskViewModel : ObservableObject
     public bool HasQuestions => _snapshot.SavedCount > 0;
     public int Current => _current;
     public int Total => _total;
-    public int AiPending => _aiPending;
+    public int AiPending => _aiProgress.Pending;
     public bool HasProgress => _total > 0;
     public double ProgressPercent => _total > 0 ? Math.Clamp(_current * 100d / _total, 0, 100) : 0;
     public string ProgressText => _total > 0 || SavedCount > 0
-        ? $"已保存 {SavedCount} 题 · AI 待处理 {_aiPending}"
+        ? $"已保存 {SavedCount} 题 · AI 待处理 {AiPending}"
         : "尚未开始";
 
     // ---- 导出 ----
     public bool IsExporting => _isExporting;
-    public bool CanExport => HasQuestions && !_isExporting;
+    public bool CanExport => HasQuestions && !_isExporting && !WaitingForAnswers;
+    public bool WaitingForAnswers => _waitingAnswerCount > 0;
     public string ExportStateText => _exportStateText;
     public string ExportVersionText => _practiceMode ? "练习版 · 隐藏答案与解析" : "答案版 · 包含答案与解析";
 
@@ -122,8 +132,8 @@ public sealed class TaskViewModel : ObservableObject
     public string RestoreLabel => _interruptedCount is > 0 ? $"恢复上次任务（{_interruptedCount} 题）" : "恢复上次任务";
 
     // ---- AI ----
-    public string AiStatus => _aiStatus;
-    public string AiDetail => _aiDetail;
+    public string AiStatus => _ai.Status;
+    public string AiDetail => _ai.Detail;
 
     public void Attach(ITaskActions actions)
     {
@@ -174,17 +184,29 @@ public sealed class TaskViewModel : ObservableObject
         RefreshCommands();
     });
 
-    public void SetProgress(int current, int total, int aiPending) => Post(() =>
+    public void SetProgress(int current, int total, AiProgress progress) => Post(() =>
     {
         _current = current;
         _total = total;
-        _aiPending = aiPending;
+        _aiProgress = progress;
+        RefreshAiStatus();
         OnPropertyChanged(nameof(Current));
         OnPropertyChanged(nameof(Total));
         OnPropertyChanged(nameof(HasProgress));
         OnPropertyChanged(nameof(AiPending));
+        OnPropertyChanged(nameof(HintText));
         OnPropertyChanged(nameof(ProgressPercent));
         OnPropertyChanged(nameof(ProgressText));
+    });
+
+    public void SetExportWait(int count) => Post(() =>
+    {
+        _waitingAnswerCount = count;
+        OnPropertyChanged(nameof(WaitingForAnswers));
+        OnPropertyChanged(nameof(CanExport));
+        OnPropertyChanged(nameof(HintText));
+        SetExportState(WaitingForAnswers ? "等待 AI" : _isExporting ? "正在导出…" : "就绪");
+        RefreshCommands();
     });
 
     public void SetExporting(bool exporting) => Post(() =>
@@ -217,13 +239,20 @@ public sealed class TaskViewModel : ObservableObject
         RestoreCommand.NotifyCanExecuteChanged();
     });
 
-    public void SetAiStatus(string status, string detail) => Post(() =>
+    public void ApplyAiSettings(AppSettings settings) => Post(() =>
     {
-        _aiStatus = status;
-        _aiDetail = detail;
+        _settings = settings;
+        RefreshAiStatus();
+    });
+
+    private void RefreshAiStatus()
+    {
+        var next = AiPresentation.From(_settings, _aiProgress);
+        if (_ai == next) return;
+        _ai = next;
         OnPropertyChanged(nameof(AiStatus));
         OnPropertyChanged(nameof(AiDetail));
-    });
+    }
 
     public void AddActivity(string message, bool warning = false) => Post(() =>
     {

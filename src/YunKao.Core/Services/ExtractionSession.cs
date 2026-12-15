@@ -2,6 +2,8 @@ using YunKao.Core.Models;
 
 namespace YunKao.Core.Services;
 
+public readonly record struct AiProgress(int Saved, int Missing, int Filled, int Pending, int Failed);
+
 public enum ExtractionStatus
 {
     Idle,
@@ -20,8 +22,11 @@ public sealed class ExtractionSession
     private readonly object _gate = new();
     private readonly HashSet<string> _seenKeys = new(StringComparer.Ordinal);
     private readonly List<Question> _questions = [];
+    private int _missingAnswers;
+    private int _aiAnswers;
     // SessionId 用于持久化和展示；回调令牌另外维护，停止/恢复时可以立即让在途回调失效。
     private Guid _callbackSessionId;
+    private (ExtractionStatus Status, Guid CallbackId)? _beforeBackfill;
 
     public Guid SessionId { get; private set; }
     public ExtractionStatus Status { get; private set; } = ExtractionStatus.Idle;
@@ -30,6 +35,10 @@ public sealed class ExtractionSession
     public int SavedCount { get { lock (_gate) return _questions.Count; } }
     public int AiPending { get; private set; }
     public int AiFailedCount { get; private set; }
+    public AiProgress AiProgress
+    {
+        get { lock (_gate) return new(_questions.Count, _missingAnswers, _aiAnswers, AiPending, AiFailedCount); }
+    }
     public int DuplicateCount { get; private set; }
     public int ErrorCount { get; private set; }
     public DateTimeOffset? StartedAt { get; private set; }
@@ -43,11 +52,33 @@ public sealed class ExtractionSession
 
     public event EventHandler? Changed;
 
+    // 点击时固定题目范围，补答完成后才复制答案。后续继续提取的题不加入本次文件。
+    public async Task<IReadOnlyList<Question>> GetExportQuestionsAsync(
+        Guid sessionId, Task pendingAnswers, CancellationToken cancellationToken)
+    {
+        Question[] batch;
+        lock (_gate)
+        {
+            if (sessionId != SessionId) throw new OperationCanceledException();
+            batch = _questions.ToArray();
+        }
+        await pendingAnswers.WaitAsync(cancellationToken).ConfigureAwait(false);
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (sessionId != SessionId || (batch.Length > 0 &&
+                (_questions.Count < batch.Length || !ReferenceEquals(batch[0], _questions[0]))))
+                throw new OperationCanceledException();
+            return batch.Select(q => q.Clone()).ToArray();
+        }
+    }
+
     public Guid Start(int total = 0, string sourceUrl = "")
     {
         lock (_gate)
         {
             SessionId = Guid.NewGuid();
+            _beforeBackfill = null;
             _callbackSessionId = SessionId;
             Status = ExtractionStatus.Running;
             Current = 0;
@@ -62,6 +93,7 @@ public sealed class ExtractionSession
             LastQuestionMarker = "";
             _seenKeys.Clear();
             _questions.Clear();
+            _missingAnswers = _aiAnswers = 0;
         }
 
         RaiseChanged();
@@ -112,6 +144,7 @@ public sealed class ExtractionSession
         lock (_gate)
         {
             if (Status is ExtractionStatus.Idle or ExtractionStatus.Completed) return false;
+            _beforeBackfill = null;
             _callbackSessionId = Guid.Empty;
             Status = ExtractionStatus.Idle;
             AiPending = 0;
@@ -126,6 +159,7 @@ public sealed class ExtractionSession
     {
         lock (_gate)
         {
+            _beforeBackfill = null;
             SessionId = Guid.NewGuid();
             _callbackSessionId = Guid.Empty;
             Status = ExtractionStatus.Idle;
@@ -141,6 +175,7 @@ public sealed class ExtractionSession
             LastQuestionMarker = "";
             _seenKeys.Clear();
             _questions.Clear();
+            _missingAnswers = _aiAnswers = 0;
         }
 
         RaiseChanged();
@@ -174,6 +209,7 @@ public sealed class ExtractionSession
     {
         lock (_gate)
         {
+            _beforeBackfill = null;
             _callbackSessionId = Guid.Empty;
             Status = ExtractionStatus.Error;
             AiPending = 0;
@@ -201,6 +237,7 @@ public sealed class ExtractionSession
             if (added)
             {
                 _questions.Add(question.Clone());
+                CountAnswer(question, 1);
                 LastQuestionMarker = question.Marker;
                 changed = true;
             }
@@ -232,7 +269,10 @@ public sealed class ExtractionSession
             for (int index = 0; index < _questions.Count; index++)
             {
                 if (QuestionKeyBuilder.Build(_questions[index]) != key) continue;
-                update(_questions[index]);
+                var item = _questions[index];
+                CountAnswer(item, -1);
+                try { update(item); }
+                finally { CountAnswer(item, 1); }
                 updated = true;
                 break;
             }
@@ -271,9 +311,26 @@ public sealed class ExtractionSession
         return true;
     }
 
-    /// <summary>
-    /// 为当前会话登记 AI 任务。已清空或替换的旧会话不能影响新任务计数。
-    /// </summary>
+    // 一次登记整批，避免首个请求已结束而后续题目还没入队。恢复的快照无需重新访问网页。
+    public IReadOnlyList<Question> BeginAiBackfill(Guid sessionId)
+    {
+        Question[] pending;
+        lock (_gate)
+        {
+            if (sessionId != SessionId || AiPending != 0
+                || Status is ExtractionStatus.Running or ExtractionStatus.Completing) return [];
+            pending = _questions.Where(q => !q.HasAnswer).Select(q => q.Clone()).ToArray();
+            if (pending.Length == 0) return [];
+            _beforeBackfill = (Status, _callbackSessionId);
+            _callbackSessionId = sessionId;
+            Status = ExtractionStatus.Completing;
+            AiPending = pending.Length;
+            AiFailedCount = 0;
+        }
+        RaiseChanged();
+        return pending;
+    }
+
     public bool IncrementAiPending(Guid sessionId)
     {
         lock (_gate)
@@ -298,8 +355,16 @@ public sealed class ExtractionSession
             if (!succeeded) AiFailedCount++;
             if (AiPending == 0 && Status == ExtractionStatus.Completing)
             {
-                Status = ExtractionStatus.Completed;
-                EndedAt = DateTimeOffset.UtcNow;
+                if (_beforeBackfill is { } previous)
+                {
+                    (Status, _callbackSessionId) = previous;
+                    _beforeBackfill = null;
+                }
+                else
+                {
+                    Status = ExtractionStatus.Completed;
+                    EndedAt = DateTimeOffset.UtcNow;
+                }
             }
         }
         RaiseChanged();
@@ -338,7 +403,7 @@ public sealed class ExtractionSession
                 StartedAt ?? DateTimeOffset.UtcNow,
                 Status.ToString(),
                 _questions.Count,
-                _questions.Count(question => question.AnswerSource == "ai"),
+                _aiAnswers,
                 course,
                 _questions.Select(question => question.Clone()).ToArray(),
                 Current,
@@ -380,11 +445,13 @@ public sealed class ExtractionSession
             EndedAt = snapshot.EndedAt;
             SourceUrl = snapshot.SourceUrl ?? "";
             _questions.Clear();
+            _missingAnswers = _aiAnswers = 0;
             _seenKeys.Clear();
             foreach (Question question in snapshot.Questions)
             {
                 Question clone = question.Clone();
                 _questions.Add(clone);
+                CountAnswer(clone, 1);
                 _seenKeys.Add(QuestionKeyBuilder.Build(clone));
                 LastQuestionMarker = clone.Marker;
             }
@@ -407,6 +474,13 @@ public sealed class ExtractionSession
 
         RaiseChanged();
         return true;
+    }
+
+    // 在写入时维护计数，避免每次进度变化都重新解析所有题目的答案。
+    private void CountAnswer(Question question, int delta)
+    {
+        if (!question.HasAnswer) _missingAnswers += delta;
+        else if (question.AnswerSource == "ai") _aiAnswers += delta;
     }
 
     private void RaiseChanged()

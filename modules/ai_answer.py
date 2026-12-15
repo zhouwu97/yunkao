@@ -2,11 +2,9 @@ import json
 import random
 import re
 
-from modules.answer_format import normalize_answer
+from modules.answer_format import is_placeholder_answer, normalize_answer
 import time
 import requests
-
-PLACEHOLDER_ANSWERS = {"", "略", "暂无", "未知", "未提供", "无"}
 
 PROVIDER_PRESETS = {
     "openai": {
@@ -68,19 +66,6 @@ PROVIDER_PRESETS = {
 }
 
 
-def is_placeholder_answer(answer_text):
-    text = (answer_text or "").strip()
-    if not text:
-        return True
-
-    normalized = re.sub(r"\s+", "", text)
-    if normalized in PLACEHOLDER_ANSWERS:
-        return True
-
-    placeholder_tokens = ("略", "待补充", "未填写", "暂无答案")
-    return any(token in normalized for token in placeholder_tokens)
-
-
 def should_use_ai(question, config):
     if not config.get("ai_auto_fill_missing_answers", False):
         return False
@@ -102,6 +87,8 @@ def _build_prompt(question):
     options = question.get("options", [])
     options_text = "\n".join(options) if options else "无选项"
     analysis = question.get("analysis", "")
+    if is_placeholder_answer(analysis):
+        analysis = ""
 
     return f"""你是一个严格的考试题答案补全助手。请根据题目内容给出尽量准确的答案。
 
@@ -112,7 +99,7 @@ def _build_prompt(question):
 4. 多选题 answer 返回如 ABD。
 5. 判断题 answer 返回 对 或 错。
 6. 填空题 answer 返回字符串，多个空用中文分号分隔。
-7. 简答/计算/名词解释题 answer 返回简洁标准答案。
+7. 简答、计算和名词解释题请独立求解，写出结果和必要步骤，不要返回“略”或“见解析”。
 
 题型：{question_type}
 题干：{question.get("title", "")}
@@ -257,6 +244,8 @@ def infer_answer_with_ai(question, config, jwt_token=None):
     usage = _normalize_usage(data.get("usage"))
 
     answer = normalize_answer(question, str(result.get("answer", "")).strip())
+    if result.get("answer") is None or is_placeholder_answer(answer):
+        raise ValueError("模型没有给出有效答案，原题已保留。")
     analysis = str(result.get("analysis", "")).strip()
 
     try:

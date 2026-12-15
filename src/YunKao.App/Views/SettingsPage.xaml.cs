@@ -24,6 +24,12 @@ public sealed partial class SettingsPage : Page
     private bool _loading;
     private bool _savePending;
     private bool _pendingJumpToUpdates;
+    private bool _hasAiKey;
+    private bool _clearingSavedKey;
+    private string _modelValue = "";
+    private IReadOnlyList<string> _aiModels = [];
+    private CancellationTokenSource? _aiRequest;
+    private readonly Dictionary<string, (string Url, string Model, bool Images)> _providerEdits = new();
     private string _previousProvider = "custom";
     private readonly List<(Grid Grid, GridLength First, GridLength Second,
         FrameworkElement Control, HorizontalAlignment Alignment)> _responsiveRows = [];
@@ -50,6 +56,7 @@ public sealed partial class SettingsPage : Page
         };
         Unloaded += (_, _) =>
         {
+            ResetAiModels();
             App.Services.Updates.Changed -= OnUpdatesChanged;
             _saveTimer.Stop();
             if (_savePending) SaveNow();
@@ -141,7 +148,8 @@ public sealed partial class SettingsPage : Page
             SelectByTag(ProviderCombo, settings.AiProvider);
             _previousProvider = settings.AiProvider;
             AiBaseUrlBox.Text = settings.AiBaseUrl;
-            AiModelBox.Text = settings.AiModel;
+            SetModelValue(settings.AiModel);
+            SetManualEntry(false);
             AiKeyBox.Password = "";
             AiSupportsImagesToggle.IsOn = settings.AiSupportsImages;
             UpdateCredentialIndicators(settings);
@@ -204,7 +212,7 @@ public sealed partial class SettingsPage : Page
             settings.AiEnabled = AiEnabledToggle.IsOn;
             settings.AiProvider = ReadTag(ProviderCombo, "custom");
             settings.AiBaseUrl = AiBaseUrlBox.Text.Trim();
-            settings.AiModel = AiModelBox.Text.Trim();
+            settings.AiModel = _modelValue;
             settings.AiSupportsImages = AiSupportsImagesToggle.IsOn;
             settings.AppearanceTheme = ReadTheme();
             settings.AppearanceMaterial = ReadMaterial();
@@ -215,6 +223,7 @@ public sealed partial class SettingsPage : Page
             // 取消"记住密码"时同步清除已保存的密码。
             password ??= settings.RememberYunKaoPassword ? null : "";
             App.Services.Settings.Save(settings, apiKey, password);
+            App.Services.Task.ApplyAiSettings(settings);
             App.Services.Task.SetPracticeMode(settings.ExportWithoutAnswers);
             UpdateCredentialIndicators(settings);
             SetStatus($"已自动保存 · {DateTime.Now:HH:mm:ss}");
@@ -264,7 +273,10 @@ public sealed partial class SettingsPage : Page
         }
         _saveTimer.Stop();
         if (!SaveNow(apiKey: AiKeyBox.Password.Trim())) return;
+        // PasswordChanged 可能在赋值返回后才触发。保存后清空输入框并没有更换凭据。
+        _clearingSavedKey = true;
         AiKeyBox.Password = "";
+        UpdateAiSetupHint();
         SetStatus("API Key 已保存");
     }
 
@@ -283,6 +295,7 @@ public sealed partial class SettingsPage : Page
         _saveTimer.Stop();
         if (!SaveNow(apiKey: "")) return;
         AiKeyBox.Password = "";
+        ResetAiModels();
         SetStatus("API Key 已清除");
     }
 
@@ -298,8 +311,9 @@ public sealed partial class SettingsPage : Page
 
     private void UpdateAiKeyStatus(bool keySaved)
     {
+        _hasAiKey = keySaved;
         AiKeyBox.PlaceholderText = keySaved ? SavedCredentialMask : "输入 API Key";
-        AiKeyStatusText.Text = keySaved ? "Key 已保存" : "未保存 Key";
+        UpdateAiSetupHint();
         AutomationProperties.SetHelpText(AiKeyBox, keySaved ? "API Key 已保存，输入新 Key 可替换" : "未保存 API Key");
     }
 
@@ -349,27 +363,18 @@ public sealed partial class SettingsPage : Page
         if (_loading || ProviderCombo.SelectedItem is not ComboBoxItem item) return;
         string newProvider = item.Tag?.ToString() ?? "custom";
         AiProviderPreset newPreset = AiProviderRegistry.Get(newProvider);
-        AiProviderPreset oldPreset = AiProviderRegistry.Get(_previousProvider);
-
-        bool urlMatchesPreviousDefault = string.IsNullOrWhiteSpace(AiBaseUrlBox.Text)
-            || string.Equals(AiBaseUrlBox.Text.Trim(), oldPreset.BaseUrl.Trim(), StringComparison.OrdinalIgnoreCase);
-        bool modelMatchesPreviousDefault = string.IsNullOrWhiteSpace(AiModelBox.Text)
-            || string.Equals(AiModelBox.Text.Trim(), oldPreset.Model.Trim(), StringComparison.OrdinalIgnoreCase);
-
-        if (urlMatchesPreviousDefault)
-        {
-            AiBaseUrlBox.Text = newPreset.BaseUrl;
-        }
-        if (modelMatchesPreviousDefault)
-        {
-            AiModelBox.Text = newPreset.Model;
-        }
-
-        AiSupportsImagesToggle.IsOn = newPreset.SupportsImages;
+        ResetAiModels();
+        _providerEdits[_previousProvider] = (AiBaseUrlBox.Text, _modelValue, AiSupportsImagesToggle.IsOn);
+        if (!_providerEdits.TryGetValue(newProvider, out var values))
+            values = (newPreset.BaseUrl, newPreset.Model, newPreset.SupportsImages);
+        AiBaseUrlBox.Text = values.Url;
+        SetModelValue(values.Model);
+        SetManualEntry(false);
+        AiSupportsImagesToggle.IsOn = values.Images;
         _previousProvider = newProvider;
 
         bool hasCustomMismatch = !string.Equals(AiBaseUrlBox.Text.Trim(), newPreset.BaseUrl.Trim(), StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(AiModelBox.Text.Trim(), newPreset.Model.Trim(), StringComparison.OrdinalIgnoreCase);
+            || !string.Equals(_modelValue, newPreset.Model.Trim(), StringComparison.OrdinalIgnoreCase);
         ApplyPresetButton.Visibility = (hasCustomMismatch && newProvider != "custom") ? Visibility.Visible : Visibility.Collapsed;
         AiKeyBox.Password = "";
         UpdateAiKeyStatus(!string.IsNullOrWhiteSpace(App.Services.Settings.GetAiKey(newProvider)));
@@ -380,8 +385,10 @@ public sealed partial class SettingsPage : Page
     {
         string provider = ReadTag(ProviderCombo, "custom");
         AiProviderPreset preset = AiProviderRegistry.Get(provider);
+        ResetAiModels();
         AiBaseUrlBox.Text = preset.BaseUrl;
-        AiModelBox.Text = preset.Model;
+        SetModelValue(preset.Model);
+        SetManualEntry(false);
         AiSupportsImagesToggle.IsOn = preset.SupportsImages;
         ApplyPresetButton.Visibility = Visibility.Collapsed;
         AiTestResultText.Text = $"已应用 {preset.Label} 推荐配置";
@@ -389,78 +396,273 @@ public sealed partial class SettingsPage : Page
         ScheduleSave();
     }
 
-    private async void OnTestAiConnectionClick(object sender, RoutedEventArgs args)
+    private void OnAiEnabledChanged(object sender, RoutedEventArgs args)
     {
-        string provider = ReadTag(ProviderCombo, "custom");
-        string baseUrl = AiBaseUrlBox.Text.Trim();
-        string model = AiModelBox.Text.Trim();
-        string apiKey = !string.IsNullOrWhiteSpace(AiKeyBox.Password)
-            ? AiKeyBox.Password.Trim()
-            : App.Services.Settings.GetAiKey(provider);
-
-        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(apiKey))
-        {
-            AiTestResultText.Text = "请先填写 Base URL 和 API Key 再进行测试。";
-            AiTestResultText.Visibility = Visibility.Visible;
-            return;
-        }
-
-        AiTestResultText.Text = "正在连接 AI 接口测试...";
-        AiTestResultText.Visibility = Visibility.Visible;
-
-        var config = new AiRequestConfiguration
-        {
-            Provider = provider,
-            BaseUrl = baseUrl,
-            Model = model,
-            ApiKey = apiKey,
-            SupportsImages = AiSupportsImagesToggle.IsOn,
-        };
-
-        AiConnectionTestResult result = await App.Services.Ai.TestConnectionAsync(config);
-        AiTestResultText.Text = result.Success ? $"✓ {result.Message}" : $"✗ {result.Message}";
+        if (_loading) return;
+        UpdateAiSetupHint();
+        ScheduleSave();
     }
 
-    private async void OnGetAiModelsClick(object sender, RoutedEventArgs args)
+    private void OnAiEndpointChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_loading) return;
+        ResetAiModels();
+        UpdateAiSetupHint();
+        ScheduleSave();
+    }
+
+    private void OnAiKeyChanged(object sender, RoutedEventArgs args)
+    {
+        if (_loading) return;
+        if (!_clearingSavedKey || AiKeyBox.Password.Length > 0) ResetAiModels();
+        _clearingSavedKey = false;
+        UpdateAiSetupHint();
+    }
+
+    private void UpdateAiSetupHint()
+    {
+        bool editingKey = !string.IsNullOrWhiteSpace(AiKeyBox.Password);
+        AiKeyStatusText.Text = editingKey ? "新 Key 未保存" : _hasAiKey ? "Key 已保存" : "未保存 Key";
+        string hint = editingKey ? "可以直接查询模型。点击“保存”后，补答才会使用新 Key。"
+            : !AiEnabledToggle.IsOn ? ""
+            : !_hasAiKey ? "请先保存 API Key，自动补全才会生效。"
+            : string.IsNullOrWhiteSpace(AiBaseUrlBox.Text) ? "请填写接口地址。"
+            : string.IsNullOrWhiteSpace(_modelValue) ? "请选择或输入模型名称。"
+            : "";
+        AiSetupHint.Text = hint;
+        AiSetupHint.Visibility = hint.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ResetAiModels()
+    {
+        _aiRequest?.Cancel();
+        _aiRequest = null;
+        _aiModels = [];
+        ModelPicker.Visibility = Visibility.Collapsed;
+        ModelChoices.ItemsSource = null;
+        AiModelHint.Text = "填好接口地址和 Key 后，点击“查询模型”";
+        GetModelsButton.Content = "查询模型";
+        TestAiButton.IsEnabled = GetModelsButton.IsEnabled = ChooseModelButton.IsEnabled = true;
+        AiTestResultText.Visibility = Visibility.Collapsed;
+    }
+
+    private void SetModelValue(string model)
+    {
+        _modelValue = model;
+        AiModelName.Text = model.Length == 0 ? "请选择模型" : model;
+        ToolTipService.SetToolTip(ChooseModelButton, AiModelName.Text);
+        AutomationProperties.SetName(ChooseModelButton, "选择模型，当前为" + AiModelName.Text);
+    }
+
+    private void SetManualEntry(bool visible)
+    {
+        if (visible)
+        {
+            if (ModelPicker.Visibility == Visibility.Visible) CloseModelChoices();
+            AiModelBox.Text = _modelValue;
+        }
+        AiModelBox.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        ManualModelButton.Content = visible ? "收起输入框" : "手动输入";
+    }
+
+    private void OnManualModelClick(object sender, RoutedEventArgs args)
+        => SetManualEntry(AiModelBox.Visibility != Visibility.Visible);
+
+    private void OnManualModelChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_loading || AiModelBox.Visibility != Visibility.Visible || AiModelBox.Text.Trim() == _modelValue) return;
+        SetModelValue(AiModelBox.Text.Trim());
+        AiTestResultText.Visibility = Visibility.Collapsed;
+        UpdateAiSetupHint();
+        ScheduleSave();
+    }
+
+    private void ShowModelChoices()
+    {
+        SetManualEntry(false);
+        ModelFilter.Text = "";
+        ModelPicker.Visibility = Visibility.Visible;
+        FilterModelChoices();
+        ModelPicker.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+    }
+
+    private void OnModelFilterChanged(object sender, TextChangedEventArgs args) => FilterModelChoices();
+
+    private void FilterModelChoices()
+    {
+        if (ModelPicker.Visibility != Visibility.Visible) return;
+        string keyword = ModelFilter.Text.Trim();
+        var matches = _aiModels.Where(id => id.Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
+        ModelChoices.ItemsSource = matches;
+        ModelChoices.SelectedItem = matches.Contains(_modelValue) ? _modelValue : null;
+        NoModelMatch.Visibility = matches.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        AiModelHint.Text = keyword.Length == 0 ? $"共 {matches.Count} 个模型，点击下方列表选择"
+            : $"匹配 {matches.Count} / {_aiModels.Count} 个模型";
+    }
+
+    private void CloseModelChoices()
+    {
+        ModelPicker.Visibility = Visibility.Collapsed;
+        AiModelHint.Text = $"已查询 {_aiModels.Count} 个模型，点击模型名可重新选择";
+    }
+
+    private void OnCloseModelsClick(object sender, RoutedEventArgs args) => CloseModelChoices();
+
+    private void OnModelItemClick(object sender, ItemClickEventArgs args)
+    {
+        if (args.ClickedItem is string model) SelectAiModel(model);
+    }
+
+    private void SelectAiModel(string model)
+    {
+        if (!_aiModels.Contains(model)) return;
+        SetModelValue(model);
+        CloseModelChoices();
+        AiTestResultText.Visibility = Visibility.Collapsed;
+        UpdateAiSetupHint();
+        ScheduleSave();
+    }
+
+    private async void OnChooseModelClick(object sender, RoutedEventArgs args)
+    {
+        if (ModelPicker.Visibility == Visibility.Visible) CloseModelChoices();
+        else if (_aiModels.Count > 0) ShowModelChoices();
+        else await RunAiCheckAsync(fetchModels: true);
+    }
+
+    private AiRequestConfiguration ReadAiConfiguration()
     {
         string provider = ReadTag(ProviderCombo, "custom");
-        string baseUrl = AiBaseUrlBox.Text.Trim();
-        string apiKey = !string.IsNullOrWhiteSpace(AiKeyBox.Password)
-            ? AiKeyBox.Password.Trim()
-            : App.Services.Settings.GetAiKey(provider);
-
-        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(apiKey))
+        return new AiRequestConfiguration
         {
-            AiTestResultText.Text = "请先填写 Base URL 和 API Key。";
-            AiTestResultText.Visibility = Visibility.Visible;
+            Provider = provider,
+            BaseUrl = AiBaseUrlBox.Text.Trim(),
+            Model = _modelValue,
+            ApiKey = string.IsNullOrWhiteSpace(AiKeyBox.Password)
+                ? App.Services.Settings.GetAiKey(provider) : AiKeyBox.Password.Trim(),
+            SupportsImages = AiSupportsImagesToggle.IsOn,
+        };
+    }
+
+    private void ShowAiMessage(string message)
+    {
+        AiTestResultText.Text = message;
+        AiTestResultText.Visibility = Visibility.Visible;
+    }
+
+    private async void OnTestAiConnectionClick(object sender, RoutedEventArgs args)
+        => await RunAiCheckAsync(fetchModels: false);
+
+    private async void OnGetAiModelsClick(object sender, RoutedEventArgs args)
+        => await RunAiCheckAsync(fetchModels: true);
+
+    private async Task RunAiCheckAsync(bool fetchModels)
+    {
+        if (_aiRequest is not null) return;
+        var config = ReadAiConfiguration();
+        if (config.BaseUrl.Length == 0 || config.ApiKey.Length == 0)
+        {
+            if (fetchModels) AiModelHint.Text = "请先填写接口地址和 API Key。";
+            else ShowAiMessage("请先填写接口地址和 API Key。");
+            return;
+        }
+        if (!fetchModels && config.Model.Length == 0)
+        {
+            ShowAiMessage("请选择或输入模型名称后再测试。");
             return;
         }
 
-        AiTestResultText.Text = "正在获取可用模型列表...";
-        AiTestResultText.Visibility = Visibility.Visible;
-
-        var config = new AiRequestConfiguration
+        using var request = new CancellationTokenSource();
+        _aiRequest = request;
+        TestAiButton.IsEnabled = GetModelsButton.IsEnabled = ChooseModelButton.IsEnabled = false;
+        if (fetchModels)
         {
-            Provider = provider,
-            BaseUrl = baseUrl,
-            Model = "",
-            ApiKey = apiKey,
-            SupportsImages = false,
-        };
-
-        AiModelsResult result = await App.Services.Ai.GetModelsAsync(config);
-        if (result.Success && result.Models.Count > 0)
-        {
-            if (string.IsNullOrWhiteSpace(AiModelBox.Text))
-            {
-                AiModelBox.Text = result.Models[0];
-            }
-            string preview = string.Join(", ", result.Models.Take(6));
-            AiTestResultText.Text = $"✓ {result.Message} (例如: {preview}{(result.Models.Count > 6 ? "..." : "")})";
+            GetModelsButton.Content = "查询中…";
+            ModelPicker.Visibility = Visibility.Collapsed;
+            AiModelHint.Text = "正在查询可用模型…";
+            AiTestResultText.Visibility = Visibility.Collapsed;
         }
-        else
+        else ShowAiMessage("正在测试连接…");
+        try
         {
-            AiTestResultText.Text = result.Success ? "✓ 未返回模型列表" : $"✗ {result.Message}";
+            if (fetchModels)
+            {
+                AiModelsResult result = await App.Services.Ai.GetModelsAsync(config, request.Token);
+                if (request.IsCancellationRequested) return;
+                if (!result.Success)
+                {
+                    AiModelHint.Text = result.Message;
+                    if (_aiModels.Count == 0) SetManualEntry(true);
+                    return;
+                }
+                _aiModels = result.Models;
+                AiTestResultText.Visibility = Visibility.Collapsed;
+                ShowModelChoices();
+            }
+            else
+            {
+                var result = await App.Services.Ai.TestConnectionAsync(config, request.Token);
+                if (!request.IsCancellationRequested)
+                    ShowAiMessage($"{config.Model} · {result.Message}");
+            }
+        }
+        finally
+        {
+            if (_aiRequest == request)
+            {
+                _aiRequest = null;
+                GetModelsButton.Content = "查询模型";
+                TestAiButton.IsEnabled = GetModelsButton.IsEnabled = ChooseModelButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private async void OnFillMissingClick(object sender, RoutedEventArgs args)
+    {
+        var coordinator = App.Services.Coordinator;
+        if (coordinator is null || coordinator.Session.SavedCount == 0)
+        {
+            ShowAiMessage("请先提取题目，或在历史记录中恢复一份题库。");
+            return;
+        }
+        var session = coordinator.Session;
+        if (session.Status is ExtractionStatus.Running or ExtractionStatus.Completing || session.AiPending > 0)
+        {
+            ShowAiMessage("请暂停提取并等待已有的 AI 请求完成。");
+            return;
+        }
+        var id = session.SessionId;
+        int missing = session.Questions.Count(q => !q.HasAnswer);
+        if (missing == 0)
+        {
+            ShowAiMessage("当前任务没有需要补全的答案。");
+            return;
+        }
+        var config = ReadAiConfiguration();
+        if (config.Model.Length == 0 || config.BaseUrl.Length == 0 || !_hasAiKey || !string.IsNullOrWhiteSpace(AiKeyBox.Password))
+        {
+            ShowAiMessage("请先填写接口地址、选择模型并保存 API Key。");
+            return;
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = $"补全当前任务的 {missing} 道题？",
+            Content = $"将把缺少答案的题目{(config.SupportsImages ? "（含图片）" : "（不含图片）")}发送至 {config.BaseUrl}，使用 {config.Model} 作答，服务商可能收费。已有答案不会覆盖。",
+            PrimaryButtonText = "开始补全",
+            CloseButtonText = "取消",
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        FillMissingButton.IsEnabled = false;
+        ShowAiMessage($"正在补全 {missing} 道题，可以在工作台查看进度或停止。");
+        try
+        {
+            string result = await coordinator.FillMissingAnswersAsync(id, config);
+            if (IsLoaded) ShowAiMessage(result);
+        }
+        finally
+        {
+            FillMissingButton.IsEnabled = true;
         }
     }
 

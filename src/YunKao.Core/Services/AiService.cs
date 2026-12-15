@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using YunKao.Core.Models;
 
 namespace YunKao.Core.Services;
@@ -43,11 +44,6 @@ public sealed class AiService(HttpClient httpClient)
 {
     private readonly HttpClient _httpClient = httpClient;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
-
-    private static int NewLineIndex(string text)
-    {
-        return text.IndexOf('\n');
-    }
 
     public async Task<AiResult> InferAsync(
         Question question,
@@ -113,9 +109,12 @@ public sealed class AiService(HttpClient httpClient)
                 string responseText = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 using JsonDocument document = JsonDocument.Parse(responseText);
                 AiResult parsed = ParseResponse(document.RootElement);
+                string answer = AiAnswerFormatter.Normalize(question, parsed.Answer);
+                if (AnswerPolicy.IsPlaceholder(answer))
+                    throw new AiResponseException("模型没有给出有效答案，原题已保留。");
                 return new AiResult
                 {
-                    Answer = AiAnswerFormatter.Normalize(question, parsed.Answer),
+                    Answer = answer,
                     Analysis = parsed.Analysis,
                     Confidence = parsed.Confidence,
                     PromptTokens = parsed.PromptTokens,
@@ -219,17 +218,26 @@ public sealed class AiService(HttpClient httpClient)
             string json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using JsonDocument doc = JsonDocument.Parse(json);
             var models = new List<string>();
-            if (doc.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Array)
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            JsonElement data = doc.RootElement;
+            if (data.ValueKind == JsonValueKind.Object
+                && (data.TryGetProperty("data", out var items) || data.TryGetProperty("models", out items)))
+                data = items;
+            if (data.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement item in data.EnumerateArray())
                 {
-                    if (item.TryGetProperty("id", out JsonElement idElem) && idElem.GetString() is string id && !string.IsNullOrWhiteSpace(id))
-                    {
-                        models.Add(id);
-                    }
+                    JsonElement value = item;
+                    if (item.ValueKind == JsonValueKind.Object
+                        && !item.TryGetProperty("id", out value) && !item.TryGetProperty("name", out value)) continue;
+                    if (value.ValueKind != JsonValueKind.String) continue;
+                    string id = value.GetString()!.Trim();
+                    if (id.Length > 0 && seen.Add(id)) models.Add(id);
                 }
             }
-            return new AiModelsResult(true, $"成功获取 {models.Count} 个模型", models);
+            return models.Count == 0
+                ? new AiModelsResult(false, "接口没有返回可选模型，请手动填写模型名称。", [])
+                : new AiModelsResult(true, $"已获取 {models.Count} 个模型", models);
         }
         catch (Exception ex)
         {
@@ -270,13 +278,12 @@ public sealed class AiService(HttpClient httpClient)
         using JsonDocument resultDocument = JsonDocument.Parse(ExtractJson(content));
         JsonElement result = resultDocument.RootElement;
         string answer = result.TryGetProperty("answer", out JsonElement answerElement)
-            ? answerElement.GetString() ?? answerElement.ToString()
-            : "";
+            ? ReadAnswer(answerElement) : "";
         string analysis = result.TryGetProperty("analysis", out JsonElement analysisElement)
-            ? analysisElement.GetString() ?? analysisElement.ToString()
-            : "";
+            && analysisElement.ValueKind == JsonValueKind.String ? analysisElement.GetString()! : "";
         double confidence = result.TryGetProperty("confidence", out JsonElement confidenceElement)
-            && confidenceElement.TryGetDouble(out double parsedConfidence)
+            && double.TryParse(confidenceElement.ToString(), System.Globalization.CultureInfo.InvariantCulture, out double parsedConfidence)
+            && double.IsFinite(parsedConfidence)
             ? Math.Clamp(parsedConfidence, 0, 1)
             : 0;
         JsonElement usage = root.TryGetProperty("usage", out JsonElement usageElement)
@@ -293,6 +300,15 @@ public sealed class AiService(HttpClient httpClient)
             TotalTokens = ReadInt(usage, "total_tokens"),
         };
     }
+
+    private static string ReadAnswer(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.String or JsonValueKind.Number => element.ToString(),
+        JsonValueKind.True => "对",
+        JsonValueKind.False => "错",
+        JsonValueKind.Array => string.Join("；", element.EnumerateArray().Select(ReadAnswer)),
+        _ => "",
+    };
 
     public static string ExtractJson(string? content)
     {
@@ -319,31 +335,49 @@ public sealed class AiService(HttpClient httpClient)
 
     private static object BuildPayload(Question question, AiRequestConfiguration configuration)
     {
-        string options = question.Options.Count > 0 ? string.Join(Environment.NewLine, question.Options) : "无选项";
+        // 不把图片地址、内嵌字体或整段 base64 塞进文字提示。按题干、选项、解析顺序编号。
+        var urls = new List<string>();
+        string Format(string text) => Regex.Replace(text, @"!\[img\]<([^>|]+)[^>]*>", match =>
+        {
+            string url = match.Groups[1].Value.Trim();
+            if (url.StartsWith("data:image/svg+xml", StringComparison.OrdinalIgnoreCase)
+                && ReadMathMl(url) is { } math) return math;
+            if (!configuration.SupportsImages) return "[图片未发送]";
+            if (!url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)
+                && !(Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"))
+                return "[图片不可用]";
+            int index = urls.IndexOf(url);
+            if (index < 0)
+            {
+                index = urls.Count;
+                urls.Add(url);
+            }
+            return $"[图{index + 1}]";
+        });
+        string title = Format(question.Title);
+        string options = question.Options.Count > 0 ? string.Join(Environment.NewLine, question.Options.Select(Format)) : "无选项";
+        string analysis = AnswerPolicy.IsPlaceholder(question.Analysis) ? "无" : Format(question.Analysis);
         string prompt = "你是一个严格的考试题答案补全助手。只返回 JSON："
             + "{\"answer\":\"答案\",\"analysis\":\"简短解析\",\"confidence\":0.0}。"
             + Environment.NewLine
             + "answer 格式与题库原始答案一致：单选题只写选项字母如 B；多选题只写字母如 ABD；"
             + "判断题只写 对 或 错；填空题按空的顺序写，多个空用中文分号；分隔；"
-            + "简答、计算等题写简洁标准答案，不要加“答案：”前缀。把握不足时降低 confidence。"
+            + "简答、计算等题请独立求解，写出结果和必要步骤。按 MathML 读取公式。不要返回“略”或“见解析”。"
+            + "不要加“答案：”前缀。把握不足时降低 confidence，缺少必要条件时将 answer 留空。"
             + Environment.NewLine
-            + $"题型：{question.QuestionType}{Environment.NewLine}题干：{question.Title}{Environment.NewLine}"
-            + $"选项：{Environment.NewLine}{options}{Environment.NewLine}现有解析：{question.Analysis}";
+            + $"题型：{question.QuestionType}{Environment.NewLine}题干：{title}{Environment.NewLine}"
+            + $"选项：{Environment.NewLine}{options}{Environment.NewLine}现有解析：{analysis}";
 
-        if (configuration.SupportsImages)
+        if (urls.Count > 0)
         {
-            List<string> urls = ExtractImageUrls(question);
-            if (urls.Count > 0)
+            var content = new List<object> { new { type = "text", text = prompt } };
+            content.AddRange(urls.Select(url => (object)new { type = "image_url", image_url = new { url } }));
+            return new
             {
-                var content = new List<object> { new { type = "text", text = prompt } };
-                content.AddRange(urls.Select(url => (object)new { type = "image_url", image_url = new { url } }));
-                return new
-                {
-                    model = configuration.Model,
-                    temperature = 0.2,
-                    messages = new[] { new { role = "user", content } },
-                };
-            }
+                model = configuration.Model,
+                temperature = 0.2,
+                messages = new[] { new { role = "user", content } },
+            };
         }
 
         return new
@@ -358,24 +392,19 @@ public sealed class AiService(HttpClient httpClient)
         };
     }
 
-    private static List<string> ExtractImageUrls(Question question)
+    private static string? ReadMathMl(string url)
     {
-        var urls = new List<string>();
-        foreach (string text in new[] { question.Title, question.Analysis }.Concat(question.Options))
+        int comma = url.IndexOf(',');
+        if (comma < 0) return null;
+        try
         {
-            if (string.IsNullOrWhiteSpace(text)) continue;
-            int start = 0;
-            while ((start = text.IndexOf("![img]<", start, StringComparison.Ordinal)) >= 0)
-            {
-                start += "![img]<".Length;
-                int end = text.IndexOf('>', start);
-                if (end <= start) break;
-                string url = text[start..end].Split('|')[0].Trim();
-                if (Uri.TryCreate(url, UriKind.Absolute, out _) && !urls.Contains(url)) urls.Add(url);
-                start = end + 1;
-            }
+            string data = Uri.UnescapeDataString(url[(comma + 1)..]);
+            if (url[..comma].Contains(";base64", StringComparison.OrdinalIgnoreCase))
+                data = Encoding.UTF8.GetString(Convert.FromBase64String(data));
+            Match math = Regex.Match(data, @"<!--\s*MathML:\s*(<math\b.*?</math>)\s*-->", RegexOptions.Singleline);
+            return math.Success ? math.Groups[1].Value : null;
         }
-        return urls;
+        catch (FormatException) { return null; }
     }
 
     private static string ExtractMessageContent(JsonElement message)

@@ -12,6 +12,8 @@ from pathlib import Path
 
 WORKER_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = WORKER_DIR.parent
+VERSION_FILE = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)) / "VERSION"
+WORKER_VERSION = VERSION_FILE.read_text(encoding="utf-8-sig").strip() if VERSION_FILE.is_file() else "dev"
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from modules.exporter import (  # noqa: E402
@@ -141,7 +143,7 @@ def _run_request(request, runtime, cancel_event=None):
             request_id,
             {
                 "status": "ready",
-                "version": "2.0.0-worker",
+                "version": f"{WORKER_VERSION}-worker",
                 "pid": os.getpid(),
             },
         )
