@@ -27,7 +27,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private readonly ConcurrentDictionary<Task, byte> _backgroundTasks = new();
     // 在 UI 线程登记和移除，导出只等点击时已排队的请求。
-    private readonly HashSet<Task> _answerTasks = [];
+    private readonly Dictionary<Task, Question> _answerTasks = [];
     private HashSet<Task>? _waitingAnswers;
     private CancellationTokenSource? _exportWait;
     private readonly Task _markerLoop;
@@ -322,20 +322,24 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         AdvanceSessionGeneration();
     }
 
-    internal async Task<IReadOnlyList<Question>> PrepareExportAsync(Guid sessionId, bool includeAnswers)
+    internal async Task<IReadOnlyList<Question>> PrepareExportAsync(Guid sessionId, bool includeAnswers, ExportFilter? filter = null)
     {
         if (_exportWait is not null) throw new ExportAlreadyRunningException();
-        if (!includeAnswers || _answerTasks.Count == 0)
-            return await _session.GetExportQuestionsAsync(sessionId, Task.CompletedTask, _lifetimeCancellation.Token);
+        // 打开筛选框后仍可能继续提取，同章节同题型的新题也不应延迟这次导出。
+        HashSet<Task> pending = !includeAnswers || _answerTasks.Count == 0 ? []
+            : filter is null ? _answerTasks.Keys.ToHashSet()
+            : filter.SelectAnswerTasks(_session.Questions, _answerTasks);
+        if (pending.Count == 0)
+            return await _session.GetExportQuestionsAsync(sessionId, Task.CompletedTask, _lifetimeCancellation.Token, filter);
 
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token);
         _exportWait = wait;
-        _waitingAnswers = new HashSet<Task>(_answerTasks);
-        _task.AddActivity($"正在等待 AI 补全，完成后自动导出已保存的 {_session.SavedCount} 题");
+        _waitingAnswers = pending;
+        _task.AddActivity($"正在等待 AI 补全 {pending.Count} 题，完成后自动导出");
         _task.SetExportWait(_waitingAnswers.Count);
         try
         {
-            return await _session.GetExportQuestionsAsync(sessionId, Task.WhenAll(_waitingAnswers), wait.Token);
+            return await _session.GetExportQuestionsAsync(sessionId, Task.WhenAll(_waitingAnswers), wait.Token, filter);
         }
         finally
         {
@@ -345,9 +349,17 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         }
     }
 
-    public async Task ExportAsync(string format)
+    internal void ExportFiltered(string format, Guid sessionId, ExportFilter filter)
+        => Track(ExportAsync(format, sessionId, filter));
+
+    public async Task ExportAsync(string format, Guid? originalSessionId = null, ExportFilter? filter = null)
     {
         if (_exportInProgress || _exportWait is not null) return;
+        if (originalSessionId.HasValue && originalSessionId != _session.SessionId)
+        {
+            _services.Notifications.Show("任务已切换", "请在当前任务中重新选择导出范围。");
+            return;
+        }
         if (_session.SavedCount == 0)
         {
             _task.AddActivity("没有可导出的题目", warning: true);
@@ -361,7 +373,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             AppSettings settings = _services.Settings.Load();
             Guid sessionId = _session.SessionId;
             bool writesAnswers = ExportService.WritesAnswers(format, !settings.ExportWithoutAnswers);
-            IReadOnlyList<Question> snapshot = await PrepareExportAsync(sessionId, writesAnswers);
+            IReadOnlyList<Question> snapshot = await PrepareExportAsync(sessionId, writesAnswers, filter);
             int missing = writesAnswers ? snapshot.Count(q => !q.HasAnswer) : 0;
             string directory = string.IsNullOrWhiteSpace(settings.DefaultExportDirectory)
                 ? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
@@ -392,7 +404,8 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
                 DateTimeOffset.Now,
                 "completed",
                 exportSessionId,
-                !settings.ExportWithoutAnswers);
+                !settings.ExportWithoutAnswers,
+                filter);
             await _services.History.SaveExportAsync(record).ConfigureAwait(true);
             string notice = missing > 0 ? $"还有 {missing} 题缺答案，可在设置中点击“补全当前任务”后重新导出。" : "";
             _task.AddActivity($"导出完成。{notice}{result.FilePath}", warning: missing > 0);
@@ -427,7 +440,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
                     ? "。PDF 需要本机 Word/WPS，也可先导出 DOCX。" : "。请检查保存目录和磁盘空间后重试。"),
                 Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error,
                 format == "pdf" ? "改为导出 DOCX" : null,
-                format == "pdf" ? () => Track(ExportAsync("docx")) : null));
+                format == "pdf" ? () => Track(ExportAsync("docx", originalSessionId, filter)) : null));
         }
         finally
         {
@@ -750,6 +763,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         Question question = await CallWorkerWithRecoveryAsync<Question>(
             "parseQuestion", new { html, baseUrl }, cancellationToken).ConfigureAwait(true);
         if (string.IsNullOrWhiteSpace(question.Marker)) question.Marker = page.Marker;
+        question.Chapter = page.Chapter;
         question = await _imageResolver.ResolveAsync(question, cancellationToken).ConfigureAwait(true);
         if (!IsCurrentMarker(marker)) return;
 
@@ -773,7 +787,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             {
                 if (_session.IncrementAiPending(marker.SessionId))
                 {
-                    Track(TrackAnswerAsync(FillAiAsync(marker.SessionId, question, _aiCancellation?.Token ?? CancellationToken.None)));
+                    Track(TrackAnswerAsync(question, FillAiAsync(marker.SessionId, question, _aiCancellation?.Token ?? CancellationToken.None)));
                 }
             }
         }
@@ -846,7 +860,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         _task.AddActivity($"AI 开始补全 {pending.Count} 道题");
         try
         {
-            var work = Task.WhenAll(pending.Select(q => TrackAnswerAsync(FillAiAsync(sessionId, q, batch.Token, configuration))));
+            var work = Task.WhenAll(pending.Select(q => TrackAnswerAsync(q, FillAiAsync(sessionId, q, batch.Token, configuration))));
             Track(work);
             await work;
             if (batch.IsCancellationRequested || sessionId != _session.SessionId) return "补全已停止，已完成的答案会保留。";
@@ -865,9 +879,9 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         }
     }
 
-    private async Task TrackAnswerAsync(Task work)
+    private async Task TrackAnswerAsync(Question question, Task work)
     {
-        _answerTasks.Add(work);
+        _answerTasks[work] = question;
         try { await work; }
         finally
         {

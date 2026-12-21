@@ -105,10 +105,21 @@
     return true;
   }
 
+  function readChapter(active) {
+    const content = active.querySelector("[data-chapterid], [data-chapter-id]") || active;
+    const id = (content.dataset?.chapterid || content.dataset?.chapterId
+      || active.dataset.chapterid || active.dataset.chapterId || "").trim();
+    if (!id || id === "0") return "";
+    const options = document.querySelector("#chapter")?.options || [];
+    const option = Array.from(options).find(item => item.value === id);
+    return option?.textContent.trim() || `章节编号 ${id}`;
+  }
+
   function readQuestion() {
     if (slider()?.animating) return null;
     const state = readMarker();
-    return state ? { ...state, html: getActiveQuestionHtml() } : null;
+    const active = state && findActiveQuestionRoot();
+    return active ? { ...state, html: active.outerHTML, chapter: readChapter(active) } : null;
   }
 
   // 每轮只操作同一道题。由宿主轮询，暂停或停止后没有遗留定时器继续点击。

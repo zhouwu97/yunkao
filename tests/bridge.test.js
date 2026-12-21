@@ -83,6 +83,24 @@ test('active swiper slide takes priority over an earlier inactive question', () 
   assert.equal(bridge.readMarkerValue(), 'q-42');
 });
 
+test('chapter is resolved by active slide id, independent of the selected chapter', () => {
+  const { bridge, active, context } = loadBridge('.practice_slide_content', { inactiveFirst: true });
+  const query = context.document.querySelector;
+  context.document.querySelector = selector => selector === '#chapter' ? { options: [
+    { value: '650347', textContent: '第1章 概述', selected: true },
+    { value: '650348', textContent: ' 第2章物理层 ' },
+  ] } : query(selector);
+  const content = { dataset: { chapterid: '650348' } };
+  active.querySelector = selector => selector.includes('chapter') ? content : null;
+  assert.equal(bridge.readQuestion().chapter, '第2章物理层');
+  content.dataset.chapterid = '650349';
+  assert.equal(bridge.readQuestion().chapter, '章节编号 650349');
+  delete content.dataset.chapterid;
+  assert.equal(bridge.readQuestion().chapter, '');
+  active.dataset.chapterId = '650347';
+  assert.equal(bridge.readQuestion().chapter, '第1章 概述');
+});
+
 test('school code is filled without clearing an account or password already typed', () => {
   const field = value => ({ value, dispatchEvent() {} });
   const loginFields = { school: field(''), user: field('typed-user'), password: field('typed-password') };

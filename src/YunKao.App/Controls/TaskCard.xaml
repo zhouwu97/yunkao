@@ -99,6 +99,9 @@
               </Button.Flyout>
             </Button>
           </Grid>
+          <Button Content="按章节、题型导出…" Click="OnFilteredExportClick"
+                  IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
+                  HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
           <CheckBox Content="练习版（隐藏答案与解析）" IsChecked="{x:Bind ViewModel.PracticeMode, Mode=TwoWay}"
                     HorizontalAlignment="Stretch" MinHeight="36" FontSize="12" MinWidth="0" Padding="0"
                     ToolTipService.ToolTip="{x:Bind ViewModel.ExportVersionText, Mode=OneWay}" />

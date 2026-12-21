@@ -151,6 +151,7 @@ public sealed class ExportRow(ExportRecord record)
     public string FilePath => Record.FilePath;
     public string Format => (Record.Format ?? "").ToUpperInvariant();
     public string Meta => $"{Record.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm} · {Record.QuestionCount} 题 · "
+        + (Record.Filter is null ? "" : "已筛选 · ")
         + $"{(Record.IncludeAnswers ? "答案版" : "练习版")} · {RecordStatusText.ForExport(Record.Status)}"
         + (FileExists ? "" : " · 文件已移动或删除");
     public bool CanReExport => !string.IsNullOrWhiteSpace(Record.SessionId);

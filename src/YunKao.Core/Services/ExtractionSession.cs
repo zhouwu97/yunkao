@@ -54,7 +54,7 @@ public sealed class ExtractionSession
 
     // 点击时固定题目范围，补答完成后才复制答案。后续继续提取的题不加入本次文件。
     public async Task<IReadOnlyList<Question>> GetExportQuestionsAsync(
-        Guid sessionId, Task pendingAnswers, CancellationToken cancellationToken)
+        Guid sessionId, Task pendingAnswers, CancellationToken cancellationToken, ExportFilter? filter = null)
     {
         Question[] batch;
         lock (_gate)
@@ -69,7 +69,7 @@ public sealed class ExtractionSession
             if (sessionId != SessionId || (batch.Length > 0 &&
                 (_questions.Count < batch.Length || !ReferenceEquals(batch[0], _questions[0]))))
                 throw new OperationCanceledException();
-            return batch.Select(q => q.Clone()).ToArray();
+            return (filter?.Apply(batch) ?? batch).Select(q => q.Clone()).ToArray();
         }
     }
 

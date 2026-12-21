@@ -38,7 +38,8 @@ public sealed record ExportRecord(
     DateTimeOffset CreatedAt,
     string Status,
     string SessionId = "",
-    bool IncludeAnswers = true);
+    bool IncludeAnswers = true,
+    ExportFilter? Filter = null);
 
 public sealed record DiagnosticRecord(
     long Id,

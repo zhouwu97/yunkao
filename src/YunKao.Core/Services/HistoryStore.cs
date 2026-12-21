@@ -72,7 +72,8 @@ public sealed class HistoryStore : IAsyncDisposable
                     created_at TEXT NOT NULL,
                     status TEXT NOT NULL,
                     session_id TEXT NOT NULL DEFAULT '',
-                    include_answers INTEGER NOT NULL DEFAULT 1
+                    include_answers INTEGER NOT NULL DEFAULT 1,
+                    filter_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS ix_exports_created_at
                     ON exports(created_at DESC);
@@ -98,6 +99,7 @@ public sealed class HistoryStore : IAsyncDisposable
             await EnsureSessionColumnAsync(connection, "ai_failed_count", "INTEGER NOT NULL DEFAULT 0", cancellationToken).ConfigureAwait(false);
             await EnsureExportColumnAsync(connection, "session_id", "TEXT NOT NULL DEFAULT ''", cancellationToken).ConfigureAwait(false);
             await EnsureExportColumnAsync(connection, "include_answers", "INTEGER NOT NULL DEFAULT 1", cancellationToken).ConfigureAwait(false);
+            await EnsureExportColumnAsync(connection, "filter_json", "TEXT", cancellationToken).ConfigureAwait(false);
             _initialized = true;
         }
         finally
@@ -168,8 +170,8 @@ public sealed class HistoryStore : IAsyncDisposable
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = """
-                INSERT INTO exports(format, file_path, question_count, created_at, status, session_id, include_answers)
-                VALUES ($format, $file_path, $question_count, $created_at, $status, $session_id, $include_answers);
+                INSERT INTO exports(format, file_path, question_count, created_at, status, session_id, include_answers, filter_json)
+                VALUES ($format, $file_path, $question_count, $created_at, $status, $session_id, $include_answers, $filter_json);
                 """;
             command.Parameters.AddWithValue("$format", record.Format);
             command.Parameters.AddWithValue("$file_path", record.FilePath);
@@ -178,6 +180,8 @@ public sealed class HistoryStore : IAsyncDisposable
             command.Parameters.AddWithValue("$status", record.Status);
             command.Parameters.AddWithValue("$session_id", record.SessionId ?? "");
             command.Parameters.AddWithValue("$include_answers", record.IncludeAnswers ? 1 : 0);
+            command.Parameters.AddWithValue("$filter_json", record.Filter is null
+                ? DBNull.Value : JsonSerializer.Serialize(record.Filter, _jsonOptions));
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -371,7 +375,7 @@ public sealed class HistoryStore : IAsyncDisposable
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, format, file_path, question_count, created_at, status, session_id, include_answers
+            SELECT id, format, file_path, question_count, created_at, status, session_id, include_answers, filter_json
             FROM exports
             WHERE ($before IS NULL OR created_at < $before OR (created_at = $before AND id < $before_id))
               AND ($search = '' OR instr(lower(file_path), lower($search)) > 0
@@ -391,7 +395,8 @@ public sealed class HistoryStore : IAsyncDisposable
             rows.Add(new ExportRecord(
                 reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3),
                 DateTimeOffset.Parse(reader.GetString(4)), reader.GetString(5),
-                reader.GetString(6), reader.GetInt32(7) != 0));
+                reader.GetString(6), reader.GetInt32(7) != 0,
+                reader.IsDBNull(8) ? null : JsonSerializer.Deserialize<ExportFilter>(reader.GetString(8), _jsonOptions)));
         }
         return rows;
     }

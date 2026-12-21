@@ -106,7 +106,16 @@ public sealed partial class ExportPage : Page
                 && coordinator.Session.SavedCount > 0)
             {
                 ViewModel.StatusText = "正在准备当前任务的答案，补答完成后会自动导出…";
-                questions = await coordinator.PrepareExportAsync(sessionId, writesAnswers);
+                questions = await coordinator.PrepareExportAsync(sessionId, writesAnswers, record.Filter);
+            }
+            else if (record.Filter is not null)
+            {
+                questions = record.Filter.Apply(questions);
+            }
+            if (record.Filter is not null && questions.Count != record.QuestionCount)
+            {
+                ViewModel.StatusText = "原筛选范围内的题目不完整，请恢复历史任务后重新筛选。";
+                return;
             }
             int missing = writesAnswers ? questions.Count(q => !q.HasAnswer) : 0;
             string directory = string.IsNullOrWhiteSpace(settings.DefaultExportDirectory)
@@ -129,7 +138,8 @@ public sealed partial class ExportPage : Page
                 DateTimeOffset.Now,
                 "completed",
                 snapshot.SessionId,
-                record.IncludeAnswers));
+                record.IncludeAnswers,
+                record.Filter));
             await LoadAsync(reset: true);
             ViewModel.StatusText = missing > 0 ? $"已导出，还有 {missing} 题缺答案，可恢复任务后补全。" : "重新导出完成：" + result.FilePath;
             App.Services.Notifications.Show(new WorkspaceBannerInfo(

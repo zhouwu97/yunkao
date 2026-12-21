@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using YunKao.Core.Services;
 using YunKao.ViewModels;
 
 namespace YunKao.Controls;
@@ -9,6 +10,21 @@ public sealed partial class TaskCard : UserControl
     public TaskCard() => InitializeComponent();
 
     public TaskViewModel ViewModel => App.Services.Task;
+
+    private async void OnFilteredExportClick(object sender, RoutedEventArgs args)
+    {
+        if (!ViewModel.CanExport || App.Services.Coordinator is not { } coordinator) return;
+        var session = coordinator.Session;
+        var sessionId = session.SessionId;
+        var format = ExportPathGenerator.NormalizeExtension(App.Services.Settings.Load().DefaultExportFormat);
+        var dialog = new ExportFilterDialog(session.Questions, format, ViewModel.PracticeMode)
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            coordinator.ExportFiltered(dialog.Format, sessionId, dialog.Filter);
+    }
 
     public void SetCompact(bool compact)
     {
