@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   sync:
-    runs-on: macos-latest
+    runs-on: windows-latest
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
@@ -51,14 +51,14 @@ jobs:
           fi
           set -euo pipefail
 
-          work="$RUNNER_TEMP/gitee-sync"
+          work="gitee-sync"
           mkdir -p "$work"
 
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,body,isPrerelease > "$work/release.json"
-          title=$(jq -r '.name // empty' "$work/release.json")
+          title=$(jq -b -r '.name // empty' "$work/release.json")
           [ -n "$title" ] || title="融智云考桌面版 ${TAG#v}"
-          jq -r '.body // ""' "$work/release.json" > "$work/notes.md"
-          pre=$(jq -r '.isPrerelease // false' "$work/release.json")
+          jq -b -r '.body // ""' "$work/release.json" > "$work/notes.md"
+          pre=$(jq -b -r '.isPrerelease // false' "$work/release.json")
 
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'yunkao-desktop-v*-windows-x64.zip*' \
@@ -72,8 +72,8 @@ jobs:
           zip_name=$(basename "$zip")
 
           test "$TAG" = v2.3.2
-          (cd "$work" && shasum -a 256 -c SHA256SUMS.txt)
-          python3 - "$zip" <<'PY'
+          (cd "$work" && sha256sum -c SHA256SUMS.txt)
+          python - "$zip" <<'PY'
           import pathlib,sys
           p=pathlib.Path(sys.argv[1])
           with p.open('rb') as f:
@@ -81,18 +81,19 @@ jobs:
                   pathlib.Path(f'{p}.part{i:02d}').write_bytes(part)
           PY
           upload_list=("$zip".part* "$work/SHA256SUMS.txt")
+          export MSYS2_ARG_CONV_EXCL="*"
           api="https://gitee.com/api/v5/repos/$GITEE_REPO"
-          id=$(curl -fsS "$api/releases/tags/$TAG?access_token=$GITEE_TOKEN" | jq -er '.id')
+          id=$(curl -fsS "$api/releases/tags/$TAG?access_token=$GITEE_TOKEN" | jq -b -er '.id')
           test "$id" = 1490934
           echo "Gitee release id: $id"
 
           attachments=$(curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100")
-          existing=$(jq -r '.[]?.name' <<<"$attachments")
+          existing=$(jq -b -r '.[]?.name' <<<"$attachments")
           for f in "${upload_list[@]}"; do
             name=$(basename "$f")
             if grep -qxF "$name" <<<"$existing"; then
-              remote_size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
-              if [ "$remote_size" != "$(stat -f%z "$f")" ]; then
+              remote_size=$(jq -b -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
+              if [ "$remote_size" != "$(stat -c%s "$f")" ]; then
                 echo "::error::同名附件大小不同，不能混用不同分卷"; exit 1
               fi
               echo "已存在，跳过 $name"
@@ -108,7 +109,7 @@ jobs:
           curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100" > "$work/attachments.json"
           for f in "${upload_list[@]}"; do
             name=$(basename "$f")
-            size=$(stat -f%z "$f")
-            jq -e --arg n "$name" --argjson s "$size" 'any(.[]; .name==$n and .size==$s)' "$work/attachments.json" >/dev/null
+            size=$(stat -c%s "$f")
+            jq -b -e --arg n "$name" --argjson s "$size" 'any(.[]; .name==$n and .size==$s)' "$work/attachments.json" >/dev/null
             echo "Verified $name $size"
           done
