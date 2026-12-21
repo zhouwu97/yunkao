@@ -14,6 +14,10 @@ on:
         description: "要同步的 GitHub Release 标签（例如 v2.2.0）"
         required: true
         type: string
+      small_parts:
+        description: "使用 16 MB 分卷，重试时请保持分卷大小一致"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,6 +35,7 @@ jobs:
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
       GITEE_REPO: ${{ vars.GITEE_REPO || 'chunhezi/yunkao' }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      SMALL_PARTS: ${{ inputs.small_parts || false }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +80,9 @@ jobs:
           upload_list=()
           if [ "$size" -gt $((95 * 1024 * 1024)) ]; then
             rm -f "$work/${zip_name}.part"*
-            split -b 90M -d -a 2 --additional-suffix="" "$zip" "$work/${zip_name}.part"
+            part_size=90M
+            if [ "$SMALL_PARTS" = true ]; then part_size=16M; fi
+            split -b "$part_size" -d -a 2 --additional-suffix="" "$zip" "$work/${zip_name}.part"
             # GNU split 默认从 00 开始，重命名为从 01 开始（.part01, .part02...）以匹配客户端解析规则
             idx=1
             for raw in "$work/${zip_name}.part"*; do
@@ -112,16 +119,20 @@ jobs:
           fi
           echo "Gitee release id: $id"
 
-          existing=$(curl -sS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100" \
-            | jq -r '.[]?.name' || true)
+          attachments=$(curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100")
+          existing=$(jq -r '.[]?.name' <<<"$attachments")
           for f in "${upload_list[@]}"; do
             name=$(basename "$f")
             if grep -qxF "$name" <<<"$existing"; then
+              remote_size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
+              if [ "$remote_size" != "$(stat -c%s "$f")" ]; then
+                echo "::error::同名附件大小不同，不能混用不同分卷"; exit 1
+              fi
               echo "已存在，跳过 $name"
               continue
             fi
             echo "上传 $name"
-            curl -sS --fail-with-body -X POST "$api/releases/$id/attach_files" \
+            curl -sS --fail-with-body --connect-timeout 20 --max-time 180 -X POST "$api/releases/$id/attach_files" \
               --form-string "access_token=$GITEE_TOKEN" -F "file=@$f" > /dev/null
             existing+=$'\n'"$name"
           done
