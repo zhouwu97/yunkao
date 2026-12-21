@@ -29,7 +29,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
@@ -88,7 +88,8 @@ jobs:
 
           attachments=$(curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100")
           existing=$(jq -r '.[]?.name' <<<"$attachments")
-          for f in "${upload_list[@]}"; do
+          upload_one() {
+            local f="$1" name remote_size
             name=$(basename "$f")
             if grep -qxF "$name" <<<"$existing"; then
               remote_size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
@@ -96,7 +97,7 @@ jobs:
                 echo "::error::同名附件大小不同，不能混用不同分卷"; exit 1
               fi
               echo "已存在，跳过 $name"
-              continue
+              return 0
             fi
             echo "上传 $name"
             python3 -u - "$f" <<'PY'
@@ -111,7 +112,7 @@ jobs:
           host='gitee.com'
           conn=http.client.HTTPSConnection(host, timeout=60)
           sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
-          sock.settimeout(60)
+          sock.settimeout(120)
           sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_MAXSEG,1200)
           sock.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,131072)
           sock.connect((host,443))
@@ -136,9 +137,21 @@ jobs:
               print("Sent",sent,"of",f.stat().st_size)
               conn.close()
           PY
-            existing+=$'\n'"$name"
+          }
+          wait_uploads() {
+            local rc=0
+            for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+            pids=()
+            return "$rc"
+          }
+          pids=()
+          for f in "$zip".part*; do
+            upload_one "$f" &
+            pids+=("$!")
+            if [ "${#pids[@]}" -eq 3 ]; then wait_uploads; fi
           done
-          echo "已同步到 https://gitee.com/$GITEE_REPO/releases/tag/$TAG"
+          wait_uploads
+          upload_one "$work/SHA256SUMS.txt"
           curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100" > "$work/attachments.json"
           for f in "${upload_list[@]}"; do
             name=$(basename "$f")
