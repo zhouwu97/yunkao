@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   sync:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
@@ -55,10 +55,10 @@ jobs:
           mkdir -p "$work"
 
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,body,isPrerelease > "$work/release.json"
-          title=$(jq -b -r '.name // empty' "$work/release.json")
+          title=$(jq -r '.name // empty' "$work/release.json")
           [ -n "$title" ] || title="融智云考桌面版 ${TAG#v}"
-          jq -b -r '.body // ""' "$work/release.json" > "$work/notes.md"
-          pre=$(jq -b -r '.isPrerelease // false' "$work/release.json")
+          jq -r '.body // ""' "$work/release.json" > "$work/notes.md"
+          pre=$(jq -r '.isPrerelease // false' "$work/release.json")
 
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'yunkao-desktop-v*-windows-x64.zip*' \
@@ -73,7 +73,7 @@ jobs:
 
           test "$TAG" = v2.3.2
           (cd "$work" && sha256sum -c SHA256SUMS.txt)
-          python - "$zip" <<'PY'
+          python3 - "$zip" <<'PY'
           import pathlib,sys
           p=pathlib.Path(sys.argv[1])
           with p.open('rb') as f:
@@ -81,18 +81,17 @@ jobs:
                   pathlib.Path(f'{p}.part{i:02d}').write_bytes(part)
           PY
           upload_list=("$zip".part* "$work/SHA256SUMS.txt")
-          export MSYS2_ARG_CONV_EXCL="*"
           api="https://gitee.com/api/v5/repos/$GITEE_REPO"
-          id=$(curl -fsS "$api/releases/tags/$TAG?access_token=$GITEE_TOKEN" | jq -b -er '.id')
+          id=$(curl -fsS "$api/releases/tags/$TAG?access_token=$GITEE_TOKEN" | jq -er '.id')
           test "$id" = 1490934
           echo "Gitee release id: $id"
 
           attachments=$(curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100")
-          existing=$(jq -b -r '.[]?.name' <<<"$attachments")
+          existing=$(jq -r '.[]?.name' <<<"$attachments")
           for f in "${upload_list[@]}"; do
             name=$(basename "$f")
             if grep -qxF "$name" <<<"$existing"; then
-              remote_size=$(jq -b -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
+              remote_size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
               if [ "$remote_size" != "$(stat -c%s "$f")" ]; then
                 echo "::error::同名附件大小不同，不能混用不同分卷"; exit 1
               fi
@@ -100,9 +99,43 @@ jobs:
               continue
             fi
             echo "上传 $name"
-            curl -sS --http1.1 -H 'Expect:' --fail-with-body --connect-timeout 20 --max-time 240 \
-              -o /dev/null -w 'HTTP %{response_code}, uploaded %{size_upload} bytes in %{time_total}s\n' \
-              -X POST "$api/releases/$id/attach_files" --form-string "access_token=$GITEE_TOKEN" -F "file=@$f"
+            python3 -u - "$f" <<'PY'
+          import os, sys, pathlib, socket, http.client, ssl, uuid
+          f=pathlib.Path(sys.argv[1])
+          boundary=uuid.uuid4().hex
+          head=(f'--{boundary}\r\nContent-Disposition: form-data; name="access_token"\r\n\r\n'
+                f'{os.environ["GITEE_TOKEN"]}\r\n--{boundary}\r\n'
+                f'Content-Disposition: form-data; name="file"; filename="{f.name}"\r\n'
+                'Content-Type: application/octet-stream\r\n\r\n').encode()
+          tail=f'\r\n--{boundary}--\r\n'.encode()
+          host='gitee.com'
+          conn=http.client.HTTPSConnection(host, timeout=60)
+          sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+          sock.settimeout(60)
+          sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_MAXSEG,1200)
+          sock.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,131072)
+          sock.connect((host,443))
+          conn.sock=ssl.create_default_context().wrap_socket(sock,server_hostname=host)
+          conn.putrequest("POST", "/api/v5/repos/chunhezi/yunkao/releases/1490934/attach_files")
+          conn.putheader("Content-Type","multipart/form-data; boundary="+boundary)
+          conn.putheader("Content-Length",str(len(head)+f.stat().st_size+len(tail)))
+          conn.endheaders()
+          conn.send(head)
+          sent=0
+          try:
+              with f.open('rb') as src:
+                  while data:=src.read(65536):
+                      conn.send(data)
+                      sent+=len(data)
+              conn.send(tail)
+              response=conn.getresponse()
+              print("HTTP",response.status)
+              if not 200<=response.status<300:
+                  sys.exit(1)
+          finally:
+              print("Sent",sent,"of",f.stat().st_size)
+              conn.close()
+          PY
             existing+=$'\n'"$name"
           done
           echo "已同步到 https://gitee.com/$GITEE_REPO/releases/tag/$TAG"
@@ -110,6 +143,6 @@ jobs:
           for f in "${upload_list[@]}"; do
             name=$(basename "$f")
             size=$(stat -c%s "$f")
-            jq -b -e --arg n "$name" --argjson s "$size" 'any(.[]; .name==$n and .size==$s)' "$work/attachments.json" >/dev/null
+            jq -e --arg n "$name" --argjson s "$size" 'any(.[]; .name==$n and .size==$s)' "$work/attachments.json" >/dev/null
             echo "Verified $name $size"
           done
