@@ -132,8 +132,9 @@ jobs:
               continue
             fi
             echo "上传 $name"
-            curl -sS --fail-with-body --connect-timeout 20 --max-time 180 -X POST "$api/releases/$id/attach_files" \
-              --form-string "access_token=$GITEE_TOKEN" -F "file=@$f" > /dev/null
+            curl -sS --http1.1 -H 'Expect:' --fail-with-body --connect-timeout 20 --max-time 180 \
+              -o /dev/null -w 'HTTP %{response_code}, uploaded %{size_upload} bytes in %{time_total}s\n' \
+              -X POST "$api/releases/$id/attach_files" --form-string "access_token=$GITEE_TOKEN" -F "file=@$f"
             existing+=$'\n'"$name"
           done
           echo "已同步到 https://gitee.com/$GITEE_REPO/releases/tag/$TAG"
