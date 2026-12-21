@@ -11,6 +11,7 @@ public sealed class AiRequestConfiguration
 
 public sealed class AiResult
 {
+    public string? DiagramSvg { get; init; }
     public string Answer { get; init; } = "";
     public string Analysis { get; init; } = "";
     public double Confidence { get; init; }

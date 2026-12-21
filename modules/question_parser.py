@@ -4,7 +4,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
-from modules.answer_format import is_placeholder_answer
+from modules.answer_format import is_choice_type, is_placeholder_answer
 
 DEBUG = False  # 设为 True 开启判断题诊断日志
 
@@ -145,13 +145,16 @@ def _build_option_records(target):
                 label = extracted
 
         text_node = li.select_one(".txt, .option-text, .text")
-        option_text = extract_rich_text(text_node or li).strip("\r\n")
+        option_text = extract_rich_text(text_node or li).strip()
+        if text_node is None and label_node and option_text.startswith(label):
+            option_text = option_text[len(label):].lstrip(".．、 ")
         option_records.append(
             {
                 "label": label,
                 "text": option_text,
                 "is_correct": bool(
-                    li.select_one('input[data-isright="1"]')
+                    li.get("data-isright") == "1"
+                    or li.select_one('input[data-isright="1"]')
                     or "is-right" in li.get("class", [])
                     or "correct" in li.get("class", [])
                 ),
@@ -166,11 +169,6 @@ def _is_judgment_type(question_type):
 
 def _is_fill_type(question_type):
     return "填空" in (question_type or "")
-
-
-def _is_choice_type(question_type):
-    q_type = question_type or ""
-    return "单选" in q_type or "多选" in q_type
 
 
 def _is_subjective_type(question_type):
@@ -243,14 +241,10 @@ def _normalize_judgment_answer(answer_text, option_records):
 
 
 def _normalize_choice_answer(answer_text):
-    letters = re.findall(r"[A-F]", (answer_text or "").upper())
-    if not letters:
+    compact = re.sub(r"[\s,，、;；]+", "", answer_text or "").upper()
+    if not re.fullmatch(r"[A-H]+", compact):
         return answer_text.strip()
-    unique_letters = []
-    for letter in letters:
-        if letter not in unique_letters:
-            unique_letters.append(letter)
-    return "".join(unique_letters)
+    return "".join(dict.fromkeys(compact))
 
 
 def _looks_like_choice_letter(answer_text):
@@ -354,14 +348,14 @@ def parse_active_question(html_content, base_url=None):
             break
 
     option_records = []
-    if _is_choice_type(question_type) or _is_judgment_type(question_type):
+    if is_choice_type(question_type) or _is_judgment_type(question_type):
         option_records = _build_option_records(target)
 
     raw_answer = _extract_raw_answer(target, content_div)
     correct_labels = [record["label"] for record in option_records if record["is_correct"]]
     answer_text = ""
 
-    if _is_choice_type(question_type):
+    if is_choice_type(question_type):
         answer_text = "".join(correct_labels) if correct_labels else _normalize_choice_answer(raw_answer)
     elif _is_judgment_type(question_type):
         seed_answer = "".join(correct_labels) if correct_labels else raw_answer

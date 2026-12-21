@@ -1,6 +1,7 @@
 import os
 import re
 from modules.answer_format import align_ai_answers
+from modules.diagram import image_html, prepare_diagram, word_image
 import sys
 
 
@@ -217,7 +218,7 @@ def group_questions_by_type(questions):
 
 def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                    include_answers=True, layout="standard"):
-    questions = align_ai_answers(questions)
+    questions = [prepare_diagram(q) for q in align_ai_answers(questions)]
     try:
         from docx import Document
         from docx.shared import Pt, RGBColor, Inches
@@ -420,6 +421,16 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
         if text_after:
             current_p.add_run(normalize_export_text_run(text_after))
 
+    def add_diagram(paragraph, question):
+        if not question.get("diagram_svg"):
+            return
+        try:
+            image, width = word_image(question["diagram_svg"])
+            paragraph.add_run().add_break()
+            paragraph.add_run().add_picture(image, width=Pt(width))
+        except Exception:
+            paragraph.add_run("（示意图未能渲染，请核对文字答案）")
+
     def add_practice_area(question):
         """使用浅色书写线生成克制的练习作答区。"""
         from docx.enum.text import WD_LINE_SPACING
@@ -582,6 +593,7 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                 run = p_ans.add_run(f"{get_export_label(q, 'answer')}: ")
                 run.font.color.rgb = RGBColor(0, 112, 192) # 蓝色
                 add_rich_text_to_paragraph(p_ans, q['answer'])
+                add_diagram(p_ans, q)
 
             # 解析
             if include_answers and (q.get('analysis') or '').strip():
@@ -613,6 +625,7 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                 pa.add_run(f"{i}. ")
                 if q.get('answer'):
                     add_rich_text_to_paragraph(pa, q['answer'])
+                    add_diagram(pa, q)
                 if (q.get('analysis') or '').strip():
                     pa.add_run("　")
                     add_rich_text_to_paragraph(
@@ -1327,7 +1340,7 @@ def _is_short_answer(text):
 
 
 def build_export_html(questions, include_answers=True, image_cache=None, title=None):
-    questions = align_ai_answers(questions)
+    questions = [prepare_diagram(q) for q in align_ai_answers(questions)]
     import datetime
     import html as html_lib
 
@@ -1361,6 +1374,8 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
                 )
         else:
             blocks.append('<div class="ans short none"><div class="tag">答案</div><div class="ct">暂无答案</div></div>')
+        if q.get("diagram_svg"):
+            blocks.append(image_html(q["diagram_svg"]))
         if (q.get("analysis") or "").strip():
             analysis = normalize_ai_content(q["analysis"], q.get("analysis_source"))
             blocks.append(
@@ -1549,6 +1564,8 @@ img.fig {{ display:block; width:var(--w,auto); max-width:100%; height:auto; mix-
 .opts {{ list-style:none; margin:10px 0 0 40px; padding:0; display:grid; gap:6px 28px; }}
 .opts.cols-2 {{ grid-template-columns:repeat(2,1fr); }} .opts.cols-3 {{ grid-template-columns:repeat(3,1fr); }} .opts.cols-4 {{ grid-template-columns:repeat(4,1fr); }}
 .sol {{ margin:16px 0 0 40px; }}
+.answer-diagram {{ display:block; width:100%; max-height:165mm; object-fit:contain; background:white;
+  margin:8pt auto; break-inside:avoid; }}
 .sol > div + div {{ margin-top:10px; }}
 .ans,.ana {{ border-left:3px solid; border-radius:0 8px 8px 0; padding:10px 16px 12px; }}
 .ans {{ border-color:var(--ans); background:var(--ans-bg); }} .ana {{ border-color:var(--ana); background:var(--ana-bg); }}
@@ -1665,6 +1682,7 @@ body.hide-ana .ana {{ display:none; }}
   .sec h2, .key h3, .starts-tall .tag {{ break-after:avoid; }}
   .ans.compact {{ break-inside:avoid; }}
   .q.keep {{ break-inside:avoid; }}
+  body.mode-answer .q:has(.answer-diagram), .key-item:has(.answer-diagram) {{ break-inside:avoid; }}
   body.mode-practice .q {{ break-inside:avoid; }}
   /* 练习版打印：屏幕上点过“查看答案”也一律不印答案 */
   body.mode-practice .q.open .sol {{ display:none; }}

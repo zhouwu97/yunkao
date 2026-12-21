@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="950" viewBox="0 0 1200 950" font-family="Microsoft YaHei, Arial, sans-serif">
+  <rect width="1200" height="950" fill="white" />
+  <text x="55" y="51" font-family="Microsoft YaHei" font-size="32" font-weight="700" text-anchor="start" fill="#152b40">铁–渗碳体相图（Fe–Fe₃C）</text>
+  <text x="1120" y="50" font-family="Microsoft YaHei" font-size="19" font-weight="400" text-anchor="end" fill="#536579">亚稳平衡  /  示意图</text>
+  <text x="53" y="80" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="start" fill="#152b40">温度 / °C</text>
+  <path d="M110 100 H1120 V800 H110Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#fdf3e1" stroke-dasharray="none" />
+  <path d="M110 143 L144 175 L110 244Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#cad7ea" stroke-dasharray="none" />
+  <path d="M110 143 L287 175 L144 175Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#f8d7ab" stroke-dasharray="none" />
+  <path d="M110 244 L144 175 H174Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#cadfd6" stroke-dasharray="none" />
+  <path d="M110 244 L174 175 Q359 270 530 417 Q422 620 350 711 Q202 690 110 582Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#d7eee9" stroke-dasharray="none" />
+  <path d="M174 175 H287 Q584 258 812 417 H530 Q359 270 174 175Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#f0e5d6" stroke-dasharray="none" />
+  <path d="M812 417 Q986 328 1120 269 V417Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#f4d7cc" stroke-dasharray="none" />
+  <path d="M530 417 H1120 V711 H350 Q422 620 530 417Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#e5eef9" stroke-dasharray="none" />
+  <path d="M110 582 Q202 690 350 711 H118Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#efebfa" stroke-dasharray="none" />
+  <path d="M118 711 H1120 V800 H113Z" stroke="none" stroke-width="0" stroke-linejoin="round" fill="#e5e6ec" stroke-dasharray="none" />
+  <path d="M174 175 V800" stroke="#889baa" stroke-width="1.3" stroke-linejoin="round" fill="none" stroke-dasharray="6 6" />
+  <path d="M350 711 V800" stroke="#889baa" stroke-width="1.3" stroke-linejoin="round" fill="none" stroke-dasharray="6 6" />
+  <path d="M530 417 V800" stroke="#889baa" stroke-width="1.3" stroke-linejoin="round" fill="none" stroke-dasharray="6 6" />
+  <path d="M812 417 V800" stroke="#889baa" stroke-width="1.3" stroke-linejoin="round" fill="none" stroke-dasharray="6 6" />
+  <path d="M101 100 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="106" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">1600</text>
+  <path d="M101 143 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="149" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">1538</text>
+  <path d="M101 175 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="181" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">1493</text>
+  <path d="M101 244 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="250" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">1394</text>
+  <path d="M101 417 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="423" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">1147</text>
+  <path d="M101 582 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="588" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">912</text>
+  <path d="M101 711 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="717" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">727</text>
+  <path d="M101 800 H110" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="92" y="806" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="end" fill="#152b40">600</text>
+  <path d="M110 175 H1120" stroke="#9da5ad" stroke-width="1" stroke-linejoin="round" fill="none" stroke-dasharray="4 8" />
+  <path d="M110 244 H1120" stroke="#9da5ad" stroke-width="1" stroke-linejoin="round" fill="none" stroke-dasharray="4 8" />
+  <path d="M110 582 H1120" stroke="#9da5ad" stroke-width="1" stroke-linejoin="round" fill="none" stroke-dasharray="4 8" />
+  <path d="M110 100 V800 H1120 V100 M110 143 L287 175 Q584 258 812 417 Q986 328 1120 269 M110 143 L144 175 L110 244 L174 175 Q359 270 530 417 Q422 620 350 711 Q202 690 110 582 L118 711 L113 800" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <path d="M144 175 H287 M530 417 H1120 M118 711 H1120" stroke="#b13f26" stroke-width="3.2" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <circle cx="110" cy="143" r="4.6" fill="#193954" />
+  <text x="98" y="129" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">A</text>
+  <circle cx="144" cy="175" r="4.6" fill="#b13f26" />
+  <text x="127" y="199" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">H</text>
+  <circle cx="174" cy="175" r="4.6" fill="#b13f26" />
+  <text x="187" y="199" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">J</text>
+  <circle cx="287" cy="175" r="4.6" fill="#b13f26" />
+  <text x="300" y="163" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">B</text>
+  <circle cx="110" cy="244" r="4.6" fill="#193954" />
+  <text x="98" y="269" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">N</text>
+  <circle cx="530" cy="417" r="4.6" fill="#b13f26" />
+  <text x="504" y="426" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">E</text>
+  <circle cx="812" cy="417" r="4.6" fill="#b13f26" />
+  <text x="812" y="403" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">C</text>
+  <circle cx="1120" cy="417" r="4.6" fill="#b13f26" />
+  <text x="1136" y="422" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">F</text>
+  <circle cx="110" cy="582" r="4.6" fill="#193954" />
+  <text x="96" y="570" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">G</text>
+  <circle cx="118" cy="711" r="4.6" fill="#b13f26" />
+  <text x="135" y="700" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">P</text>
+  <circle cx="350" cy="711" r="4.6" fill="#b13f26" />
+  <text x="351" y="697" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">S</text>
+  <circle cx="1120" cy="711" r="4.6" fill="#b13f26" />
+  <text x="1137" y="716" font-family="Microsoft YaHei" font-size="17" font-weight="700" text-anchor="middle" fill="#152b40">K</text>
+  <text x="779" y="206" font-family="Microsoft YaHei" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">L  液相</text>
+  <text x="474" y="314" font-family="Microsoft YaHei" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">L + γ</text>
+  <text x="239" y="450" font-family="Microsoft YaHei" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">γ  奥氏体</text>
+  <text x="1029" y="392" font-family="Segoe UI" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">L + Fe₃C</text>
+  <text x="762" y="574" font-family="Segoe UI" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">γ + Fe₃C</text>
+  <text x="189" y="691" font-family="Microsoft YaHei" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">α + γ</text>
+  <text x="730" y="765" font-family="Segoe UI" font-size="23" font-weight="700" text-anchor="middle" fill="#152b40">α + Fe₃C</text>
+  <path d="M125 173 L166 116 H194" stroke="#455766" stroke-width="1.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="201" y="122" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="start" fill="#152b40">δ</text>
+  <path d="M172 163 L231 116 H272" stroke="#455766" stroke-width="1.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="279" y="122" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="start" fill="#152b40">L + δ</text>
+  <path d="M140 199 L172 235 H190" stroke="#455766" stroke-width="1.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="197" y="241" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="start" fill="#152b40">δ + γ</text>
+  <path d="M113 675 L144 619 H177" stroke="#455766" stroke-width="1.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="184" y="625" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="start" fill="#152b40">α</text>
+  <text x="1097" y="166" font-family="Microsoft YaHei" font-size="19" font-weight="700" text-anchor="end" fill="#b13f26">包晶 1493 °C</text>
+  <text x="1097" y="448" font-family="Microsoft YaHei" font-size="19" font-weight="700" text-anchor="end" fill="#b13f26">共晶 1147 °C</text>
+  <text x="1097" y="695" font-family="Microsoft YaHei" font-size="19" font-weight="700" text-anchor="end" fill="#b13f26">共析 727 °C</text>
+  <path d="M110 800 v8" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="110" y="832" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="middle" fill="#152b40">0</text>
+  <path d="M174 800 v8" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="174" y="832" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="middle" fill="#152b40">0.17</text>
+  <path d="M350 800 v8" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="350" y="832" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="middle" fill="#152b40">0.76</text>
+  <path d="M530 800 v8" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="530" y="832" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="middle" fill="#152b40">2.14</text>
+  <path d="M812 800 v8" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="812" y="832" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="middle" fill="#152b40">4.30</text>
+  <path d="M1120 800 v8" stroke="#193954" stroke-width="2.4" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="1120" y="832" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="middle" fill="#152b40">6.67</text>
+  <text x="110" y="856" font-family="Microsoft YaHei" font-size="17" font-weight="400" text-anchor="middle" fill="#152b40">Fe</text>
+  <text x="1120" y="856" font-family="Segoe UI" font-size="17" font-weight="400" text-anchor="middle" fill="#152b40">Fe₃C</text>
+  <text x="615" y="863" font-family="Microsoft YaHei" font-size="21" font-weight="700" text-anchor="middle" fill="#152b40">碳的质量分数 / %</text>
+  <path d="M55 886 H1145" stroke="#d7e0e6" stroke-width="1" stroke-linejoin="round" fill="none" stroke-dasharray="none" />
+  <text x="55" y="920" font-family="Microsoft YaHei" font-size="18" font-weight="400" text-anchor="start" fill="#536579">低碳区已横向放大，曲线为示意。α 为铁素体，δ 为高温铁素体，Fe₃C 为渗碳体。</text>
+</svg>

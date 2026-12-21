@@ -22,6 +22,10 @@ public sealed class Question
     [JsonPropertyName("answer")]
     public string Answer { get; set; } = "";
 
+    [JsonPropertyName("diagram_svg")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DiagramSvg { get; set; }
+
     [JsonPropertyName("analysis")]
     public string Analysis { get; set; } = "";
 
@@ -49,10 +53,15 @@ public sealed class Question
     [JsonIgnore]
     public bool HasAnswer => !AnswerPolicy.IsPlaceholder(Answer);
 
+    [JsonIgnore]
+    public bool MissingChoiceOptions => Options.Count < 2 &&
+        Regex.IsMatch(QuestionType ?? "", "单选|多选|选择|不定项");
+
     public void ApplyAiResult(AiResult result)
     {
         if (HasAnswer || AnswerPolicy.IsPlaceholder(result.Answer)) return;
         Answer = result.Answer;
+        DiagramSvg = result.DiagramSvg;
         AnswerSource = "ai";
         AnswerConfidence = result.Confidence;
         if (AnswerPolicy.IsPlaceholder(Analysis) && !AnswerPolicy.IsPlaceholder(result.Analysis))
@@ -71,6 +80,7 @@ public sealed class Question
             Options = [.. Options],
             QuestionType = QuestionType,
             Answer = Answer,
+            DiagramSvg = DiagramSvg,
             Analysis = Analysis,
             PageInfo = PageInfo,
             Marker = Marker,

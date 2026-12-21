@@ -7,7 +7,7 @@ analysis = Analysis(
     [str(project_root / "worker" / "worker_main.py")],
     pathex=[str(project_root)],
     binaries=[],
-    datas=[(str(project_root / "VERSION"), ".")],
+    datas=[(str(project_root / "VERSION"), "."), (str(project_root / "modules/fe-carbon.svg"), "modules")],
     hiddenimports=["worker.protocol", "docx", "win32com.client", "pythoncom"],
     hookspath=[],
     hooksconfig={},

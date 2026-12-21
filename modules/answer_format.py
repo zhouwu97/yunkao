@@ -158,6 +158,14 @@ def clean_office_junk(text):
     return re.sub(r'^\s+', '', cleaned)
 
 
+def is_choice_type(name):
+    return any(token in (name or "") for token in ("单选", "多选", "选择", "不定项"))
+
+
+def missing_choice_options(question):
+    return is_choice_type(question.get("question_type")) and len(question.get("options") or []) < 2
+
+
 def align_ai_answers(questions):
     """导出前整理题目：清理 Office 粘贴残留；AI 补全的答案按原始格式整理，平台原始答案保持不动。"""
     aligned = []
@@ -174,5 +182,11 @@ def align_ai_answers(questions):
             normalized = normalize_answer(question, question.get("answer"))
             if normalized != question.get("answer"):
                 question = dict(question, answer=normalized)
+        if missing_choice_options(question):
+            question = dict(question, title=(question.get("title") or "") + "【选项不完整，请重新提取】")
+            if re.fullmatch(r"[A-Ha-h、,，;；\s]+", ANSWER_PREFIX.sub("", question.get("answer") or "")):
+                question["answer"] = ""
+                if question.get("analysis_source") == "ai":
+                    question["analysis"] = ""
         aligned.append(question)
     return aligned

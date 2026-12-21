@@ -2,7 +2,7 @@ import json
 import random
 import re
 
-from modules.answer_format import is_placeholder_answer, normalize_answer
+from modules.answer_format import is_placeholder_answer, missing_choice_options, normalize_answer
 import time
 import requests
 
@@ -67,6 +67,8 @@ PROVIDER_PRESETS = {
 
 
 def should_use_ai(question, config):
+    if missing_choice_options(question):
+        return False
     if not config.get("ai_auto_fill_missing_answers", False):
         return False
     if not is_placeholder_answer(question.get("answer")):
@@ -192,6 +194,8 @@ def _build_direct_request_payload(question, config):
 
 
 def infer_answer_with_ai(question, config, jwt_token=None):
+    if missing_choice_options(question):
+        raise ValueError("选项不完整，请重新提取")
     base_url = config.get("ai_base_url", "https://api.openai.com/v1").rstrip("/")
     api_key = config.get("ai_api_key", "").strip()
     model = config.get("ai_model", "").strip()

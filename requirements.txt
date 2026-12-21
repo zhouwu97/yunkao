@@ -7,5 +7,6 @@ keyring>=24.0.0
 python-docx>=1.1.0
 Pillow>=10.0.0
 PyMuPDF>=1.24.0
+resvg-py==0.5.0
 pywin32>=306; platform_system == "Windows"
 lxml>=5.0.0

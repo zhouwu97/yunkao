@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using YunKao.Core.Models;
 using YunKao.Core.Services;
 
@@ -7,6 +8,43 @@ namespace YunKao.Tests;
 
 public sealed class AiServiceTests
 {
+    [Theory]
+    [InlineData("单项选择")]
+    [InlineData("多选题")]
+    [InlineData("不定项选择")]
+    public async Task Missing_options_never_send_a_guess_request(string type)
+    {
+        var handler = new StubHandler(_ => throw new Exception("Unexpected HTTP call"));
+        using var client = new HttpClient(handler);
+        var service = new AiService(client);
+        var q = new Question { Title = "缺少选项", QuestionType = type };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.InferAsync(q, MockConfig(), CancellationToken.None));
+        Assert.Null(handler.LastBody);
+    }
+
+    [Theory]
+    [InlineData("画图题", "直角三角形", true)]
+    [InlineData("简答题", "画出函数图像", true)]
+    [InlineData("选择题", "画出的图像正确的是", false)]
+    [InlineData("简答题", "简述定义", false)]
+    public async Task Diagram_is_requested_and_saved_only_for_drawing_questions(string type, string title, bool draw)
+    {
+        const string svg = "<svg viewBox='0 0 100 100'><circle r='20'/></svg>";
+        var content = JsonSerializer.Serialize(new { answer = "参考步骤", diagram_svg = svg });
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content } } } })),
+        });
+        using var client = new HttpClient(handler);
+        var q = new Question { Title = title, QuestionType = type, Options = type == "选择题" ? ["A. 是", "B. 否"] : [] };
+        q.ApplyAiResult(await new AiService(client).InferAsync(q, MockConfig(), CancellationToken.None));
+        var prompt = handler.LastBody!.Value.GetProperty("messages")[1].GetProperty("content").GetString()!;
+        Assert.Equal(draw, prompt.Contains("diagram_svg"));
+        var restored = JsonSerializer.Deserialize<Question>(JsonSerializer.Serialize(q.Clone()))!;
+        Assert.Equal("参考步骤", restored.Answer);
+        Assert.Equal(draw ? svg : null, restored.DiagramSvg);
+    }
+
     private static AiRequestConfiguration MockConfig(bool images = false) => new()
     {
         BaseUrl = "https://api.example.com/v1", Model = "mock", ApiKey = "test", SupportsImages = images,
@@ -112,7 +150,7 @@ public sealed class AiServiceTests
         };
 
         AiResult result = await service.InferAsync(
-            new Question { QuestionType = "单选题", Title = "测试题", Options = ["A. 是"] },
+            new Question { QuestionType = "单选题", Title = "测试题", Options = ["A. 是", "B. 否"] },
             settings,
             CancellationToken.None);
 

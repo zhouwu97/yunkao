@@ -51,6 +51,8 @@ public sealed class AiService(HttpClient httpClient)
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(question);
+        if (question.MissingChoiceOptions)
+            throw new InvalidOperationException("选项不完整，请重新提取。");
         if (string.IsNullOrWhiteSpace(configuration.ApiKey)
             || string.IsNullOrWhiteSpace(configuration.BaseUrl)
             || string.IsNullOrWhiteSpace(configuration.Model))
@@ -115,6 +117,7 @@ public sealed class AiService(HttpClient httpClient)
                 return new AiResult
                 {
                     Answer = answer,
+                    DiagramSvg = IsDrawingQuestion(question) ? parsed.DiagramSvg : null,
                     Analysis = parsed.Analysis,
                     Confidence = parsed.Confidence,
                     PromptTokens = parsed.PromptTokens,
@@ -293,6 +296,9 @@ public sealed class AiService(HttpClient httpClient)
         return new AiResult
         {
             Answer = answer.Trim(),
+            DiagramSvg = result.TryGetProperty("diagram_svg", out var svg)
+                && svg.ValueKind == JsonValueKind.String && svg.GetString() is { Length: > 0 and <= 65536 } drawing
+                ? drawing.Trim() : null,
             Analysis = analysis.Trim(),
             Confidence = confidence,
             PromptTokens = ReadInt(usage, "prompt_tokens"),
@@ -333,6 +339,11 @@ public sealed class AiService(HttpClient httpClient)
         return text;
     }
 
+    private static bool IsDrawingQuestion(Question question) =>
+        Regex.IsMatch(question.QuestionType ?? "", "画图|绘图|作图|制图")
+        || (!Regex.IsMatch(question.QuestionType ?? "", "选择|单选|多选|判断|填空")
+            && Regex.IsMatch(question.Title ?? "", "画出|绘制|作出.{0,30}图|画一.{0,3}图|画图|作图"));
+
     private static object BuildPayload(Question question, AiRequestConfiguration configuration)
     {
         // 不把图片地址、内嵌字体或整段 base64 塞进文字提示。按题干、选项、解析顺序编号。
@@ -357,13 +368,21 @@ public sealed class AiService(HttpClient httpClient)
         string title = Format(question.Title);
         string options = question.Options.Count > 0 ? string.Join(Environment.NewLine, question.Options.Select(Format)) : "无选项";
         string analysis = AnswerPolicy.IsPlaceholder(question.Analysis) ? "无" : Format(question.Analysis);
+        string drawing = IsDrawingQuestion(question)
+            ? "这是作图题。answer 用文字独立说明关键步骤、坐标或连接关系，不要用字符拼图。"
+              + "请在同一 JSON 中另加 diagram_svg 字符串，提供完整静态 SVG。使用单引号属性、白底深色线、"
+              + "viewBox='0 0 800 520'，留白防裁切，中文标签字号至少 20。只用 svg、g、path、line、"
+              + "rect、circle、ellipse、polygon、polyline、text 和直接属性。禁止脚本、外链、样式表、图片和事件。"
+              + "根据题意标出坐标轴、单位、关键点或元件，核对图文一致。无法可靠绘制时省略该字段。"
+            : "";
         string prompt = "你是一个严格的考试题答案补全助手。只返回 JSON："
             + "{\"answer\":\"答案\",\"analysis\":\"简短解析\",\"confidence\":0.0}。"
             + Environment.NewLine
-            + "answer 格式与题库原始答案一致：单选题只写选项字母如 B；多选题只写字母如 ABD；"
+            + "answer 格式与题库原始答案一致：单选题只写一个对应选项字母；多选题只写对应选项字母组合；选项不全时留空；"
             + "判断题只写 对 或 错；填空题按空的顺序写，多个空用中文分号；分隔；"
             + "简答、计算等题请独立求解，写出结果和必要步骤。按 MathML 读取公式。不要返回“略”或“见解析”。"
             + "不要加“答案：”前缀。把握不足时降低 confidence，缺少必要条件时将 answer 留空。"
+            + drawing
             + Environment.NewLine
             + $"题型：{question.QuestionType}{Environment.NewLine}题干：{title}{Environment.NewLine}"
             + $"选项：{Environment.NewLine}{options}{Environment.NewLine}现有解析：{analysis}";

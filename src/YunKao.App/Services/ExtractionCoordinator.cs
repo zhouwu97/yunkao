@@ -783,7 +783,11 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         {
             _task.AddActivity($"已保存第 {_session.SavedCount} 题：{TrimForEvent(question.Title)}");
             Track(PersistSessionAsync());
-            if (!question.HasAnswer && _services.Settings.Load().AiEnabled)
+            if (question.MissingChoiceOptions)
+            {
+                _task.AddActivity($"选项不完整，已跳过 AI 补答，请重新提取：{TrimForEvent(question.Title)}");
+            }
+            else if (!question.HasAnswer && _services.Settings.Load().AiEnabled)
             {
                 if (_session.IncrementAiPending(marker.SessionId))
                 {

@@ -907,7 +907,7 @@ class UiRegressionTests(unittest.TestCase):
 
         with patch("modules.ai_answer.requests.post", return_value=response) as post:
             result = infer_answer_with_ai(
-                {"question_type": "单选题", "title": "测试", "options": ["A. 是"]},
+                {"question_type": "单选题", "title": "测试", "options": ["A. 是", "B. 否"]},
                 config,
             )
 

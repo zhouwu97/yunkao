@@ -12,6 +12,29 @@ FIXTURES = Path(__file__).with_name("fixtures")
 
 
 class ParserFixtureTests(unittest.TestCase):
+    def test_long_choice_names_use_current_options_and_right_flags(self):
+        for kind in ("单项选择", "单项选择题", "多项选择", "不定项选择题", "选择题"):
+            with self.subTest(kind=kind):
+                html = f'''<div class="practice_slide_content" data-answer="B">
+                  <div class="practice_slide_title"><span class="type">{kind}</span>
+                  <span class="title">柯肯达尔效应</span></div>
+                  <ul class="option_content"><li><span class="letterArr">A</span>甲</li>
+                  <li><input checked><span class="txt">乙</span></li><li>丙</li>
+                  <li><input data-isright="1"><span class="txt">扩散速度不同</span></li></ul></div>'''
+                q = parse_active_question(html)
+                self.assertEqual(q["options"], ["A. 甲", "B. 乙", "C. 丙", "D. 扩散速度不同"])
+                self.assertEqual(q["answer"], "D")
+                blank = html.replace(' data-answer="B"', '').replace(' data-isright="1"', '')
+                self.assertFalse(parse_active_question(blank).get("answer"))
+
+    def test_no_unverifiable_letter_in_old_export(self):
+        from modules.exporter import build_export_html
+        q = dict(title="旧题", question_type="单项选择", options=[], answer="B")
+        html = build_export_html([q])
+        self.assertIn("选项不完整，请重新提取", html)
+        self.assertNotIn('class="fill">B', html)
+        self.assertEqual(q["answer"], "B")
+
     def parse(self, name: str, base_url: str = "https://www.cctrcloud.net/practice/") -> dict:
         question = parse_active_question(
             (FIXTURES / name).read_text(encoding="utf-8"),
@@ -85,7 +108,7 @@ class ParserFixtureTests(unittest.TestCase):
                     <span class="subjective-answer">{answer}</span></div>'''
                     q = parse_active_question(html)
                     self.assertFalse(q.get("answer"))
-                    self.assertTrue(should_use_ai(q, config))
+                    self.assertEqual(should_use_ai(q, config), kind != "单选题")
         for answer in ("市场策略", "忽略空气阻力", "x=2，过程略。", "0", "![img]<data:image/png;base64,AA==>"):
             content = '<img src="data:image/png;base64,AA==">' if answer.startswith("![img]") else answer
             html = f'''<div class="practice_slide_content" data-answer="略">
