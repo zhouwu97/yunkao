@@ -6,6 +6,34 @@ namespace YunKao.Tests;
 public sealed class HistoryStoreTests
 {
     [Fact]
+    public async Task Queued_saves_keep_the_last_question_and_completion_state()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"yunkao-turns-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var store = new HistoryStore(path);
+            await store.InitializeAsync();
+            var session = new ExtractionSession();
+            Guid id = session.Start(total: 32);
+            var writes = new List<Task>();
+            for (int n = 1; n <= 32; n++)
+            {
+                session.TryAddQuestion(id, new Question { Title = $"题目 {n}", Chapter = "第一章" });
+                writes.Add(store.SaveSessionAsync(session, "测试"));
+            }
+            session.Complete();
+            writes.Add(store.SaveSessionAsync(session, "测试"));
+            await Task.WhenAll(writes);
+            var saved = await store.GetSessionSnapshotAsync(id.ToString("N"));
+            Assert.NotNull(saved);
+            Assert.Equal(32, saved.Questions.Count);
+            Assert.Equal("题目 32", saved.Questions[^1].Title);
+            Assert.Equal("Completed", saved.Status);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Search_pages_through_tied_timestamps_and_treats_wildcards_as_text()
     {
         string path = Path.Combine(Path.GetTempPath(), $"yunkao-search-{Guid.NewGuid():N}.db");

@@ -125,7 +125,9 @@ public sealed class HistoryStore : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // 按提交顺序排队，再让线程池执行整份快照的序列化与 SQLite 写入。
+        // 空闲时 WaitAsync 会同步完成，单用 ConfigureAwait(false) 仍会阻塞 WebView 翻页。
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         try
         {
             await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -443,7 +445,7 @@ public sealed class HistoryStore : IAsyncDisposable
 
     private SqliteConnection CreateConnection() => new($"Data Source={_databasePath};Pooling=False");
 
-    private static void AddSessionParameters(SqliteCommand command, ExtractionSessionSnapshot snapshot)
+    private void AddSessionParameters(SqliteCommand command, ExtractionSessionSnapshot snapshot)
     {
         command.Parameters.AddWithValue("$session_id", snapshot.SessionId);
         command.Parameters.AddWithValue("$started_at", snapshot.StartedAt.ToString("O"));
@@ -452,7 +454,7 @@ public sealed class HistoryStore : IAsyncDisposable
         command.Parameters.AddWithValue("$question_count", snapshot.Questions.Count);
         command.Parameters.AddWithValue("$ai_count", snapshot.Questions.Count(question => question.AnswerSource == "ai"));
         command.Parameters.AddWithValue("$course", snapshot.Course ?? "");
-        command.Parameters.AddWithValue("$questions_json", JsonSerializer.Serialize(snapshot.Questions, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        command.Parameters.AddWithValue("$questions_json", JsonSerializer.Serialize(snapshot.Questions, _jsonOptions));
         command.Parameters.AddWithValue("$current_position", snapshot.Current);
         command.Parameters.AddWithValue("$total_count", snapshot.Total);
         command.Parameters.AddWithValue("$last_question_marker", snapshot.LastQuestionMarker ?? "");

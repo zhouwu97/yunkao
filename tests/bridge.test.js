@@ -234,21 +234,24 @@ test('a completed final batch and transient virtual slide redraws never trigger 
   assert.deepEqual(state.clicks, []);
 });
 
-test('continuous extraction crosses 15, 30, 45 and 60, including one ignored click', () => {
-  const { bridge, state, turn } = practicePage(1, 15, 62);
-  const saved = [];
-  for (let n = 1; n <= state.total; n++) {
-    saved.push(bridge.readQuestion().marker);
-    const start = state.now;
-    let result;
-    do {
-      state.now += 200;
-      if (n === state.loaded - 1 && state.now - start > 1800) state.loaded = Math.min(state.total, state.loaded + 15);
-      state.ignored = n === 45 && !state.clicks.some(([at]) => at === 45);
-      result = turn(n);
-      assert.ok(state.now - start < 30000, 'timed out at ' + n);
-    } while (!['moved', 'end'].includes(result));
-    assert.equal(result, n === 62 ? 'end' : 'moved');
-  }
-  assert.deepEqual(saved, Array.from({ length: 62 }, (_, i) => 'q-' + (i + 1)));
-});
+for (const interval of [50, 200]) {
+  test(`continuous extraction at ${interval} ms crosses 15, 30, 45 and 60, including one ignored click`, () => {
+    const { bridge, state, turn } = practicePage(1, 15, 62);
+    const saved = [];
+    for (let n = 1; n <= state.total; n++) {
+      saved.push(bridge.readQuestion().marker);
+      const start = state.now;
+      let result;
+      do {
+        state.now += interval;
+        if (n === state.loaded - 1 && state.now - start > 1800) state.loaded = Math.min(state.total, state.loaded + 15);
+        state.ignored = n === 45 && !state.clicks.some(([at]) => at === 45);
+        result = turn(n);
+        assert.ok(state.now - start < 30000, 'timed out at ' + n);
+      } while (!['moved', 'end'].includes(result));
+      assert.equal(result, n === 62 ? 'end' : 'moved');
+    }
+    assert.deepEqual(saved, Array.from({ length: 62 }, (_, i) => 'q-' + (i + 1)));
+    assert.equal(state.clicks.length, 62);
+  });
+}

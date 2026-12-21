@@ -840,7 +840,10 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
                 ShowPausedNotification(message);
                 return;
             }
-            await Task.Delay(200, cancellationToken).ConfigureAwait(true);
+            // 点击后的动画和按钮恢复通常很短。加快确认，长时间加载时降低轮询频率。
+            // 仅检查当前页，实际点击和重试仍由桥接器的状态机决定。
+            int pollMs = outcome == "clicked" || elapsed.ElapsedMilliseconds < 1500 ? 50 : 200;
+            await Task.Delay(pollMs, cancellationToken).ConfigureAwait(true);
         }
     }
 
