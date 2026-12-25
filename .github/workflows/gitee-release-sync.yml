@@ -1,7 +1,8 @@
 name: Sync Release to Gitee
 
 # GitHub 发布正式 Release 后自动把安装包与 SHA256SUMS.txt 同步到 Gitee。
-# 超过 95 MB 的 zip 自动切成 90 MB 分卷（.part01, .part02...），并且始终最后上传 SHA256SUMS.txt。
+# 超过 95 MB 的 zip 自动切成 16 MB 分卷（.part01, .part02...），三路并行上传，并且始终最后上传 SHA256SUMS.txt。
+# GitHub 到 Gitee 的线路时快时慢，单个附件可能要传十几分钟。失败后重新运行会跳过已传完的分卷。
 # 需要在仓库 Settings -> Secrets and variables -> Actions 配置：
 #   secrets.GITEE_TOKEN  Gitee 私人令牌（需 projects 权限）
 #   vars.GITEE_REPO      可选，默认 chunhezi/yunkao
@@ -14,10 +15,6 @@ on:
         description: "要同步的 GitHub Release 标签（例如 v2.2.0）"
         required: true
         type: string
-      small_parts:
-        description: "使用 16 MB 分卷，重试时请保持分卷大小一致"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -29,13 +26,12 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
       GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
       GITEE_REPO: ${{ vars.GITEE_REPO || 'chunhezi/yunkao' }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      SMALL_PARTS: ${{ inputs.small_parts || false }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,14 +71,12 @@ jobs:
             (cd "$work" && sha256sum "$zip_name" > SHA256SUMS.txt)
           fi
 
-          # Gitee 单附件限制 100 MB：超过 95 MB 自动按 90 MB 分卷（.part01, .part02...）
+          # Gitee 单附件限制 100 MB：超过 95 MB 自动按 16 MB 分卷（.part01, .part02...）
           size=$(stat -c%s "$zip")
           upload_list=()
           if [ "$size" -gt $((95 * 1024 * 1024)) ]; then
             rm -f "$work/${zip_name}.part"*
-            part_size=90M
-            if [ "$SMALL_PARTS" = true ]; then part_size=16M; fi
-            split -b "$part_size" -d -a 2 --additional-suffix="" "$zip" "$work/${zip_name}.part"
+            split -b 16M -d -a 2 --additional-suffix="" "$zip" "$work/${zip_name}.part"
             # GNU split 默认从 00 开始，重命名为从 01 开始（.part01, .part02...）以匹配客户端解析规则
             idx=1
             for raw in "$work/${zip_name}.part"*; do
@@ -98,8 +92,6 @@ jobs:
           else
             upload_list+=("$zip")
           fi
-          # 安装包分卷先传，校验清单最后传
-          upload_list+=("$work/SHA256SUMS.txt")
 
           api="https://gitee.com/api/v5/repos/$GITEE_REPO"
           owner=${GITEE_REPO%%/*}
@@ -119,22 +111,34 @@ jobs:
           fi
           echo "Gitee release id: $id"
 
-          attachments=$(curl -fsS "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100")
-          existing=$(jq -r '.[]?.name' <<<"$attachments")
-          for f in "${upload_list[@]}"; do
+          # 大包在这条线路上容易卡住，缩小 MTU 后更稳定。
+          sudo ip link set dev "$(ip -o route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')" mtu 1240
+
+          # 每次上传前先核对远端，超时但实际已收到的附件不会重复上传。
+          upload() {
+            local f="$1" name size list remote try
             name=$(basename "$f")
-            if grep -qxF "$name" <<<"$existing"; then
-              remote_size=$(jq -r --arg n "$name" '.[] | select(.name == $n) | .size' <<<"$attachments")
-              if [ "$remote_size" != "$(stat -c%s "$f")" ]; then
-                echo "::error::同名附件大小不同，不能混用不同分卷"; exit 1
+            size=$(stat -c%s "$f")
+            for try in 1 2 3 4; do
+              if ! list=$(curl -4 -fsS --max-time 60 "$api/releases/$id/attach_files?access_token=$GITEE_TOKEN&per_page=100"); then
+                sleep 10; continue
               fi
-              echo "已存在，跳过 $name"
-              continue
-            fi
-            echo "上传 $name"
-            curl -sS --http1.1 -H 'Expect:' --fail-with-body --connect-timeout 20 --max-time 180 \
-              -o /dev/null -w 'HTTP %{response_code}, uploaded %{size_upload} bytes in %{time_total}s\n' \
-              -X POST "$api/releases/$id/attach_files" --form-string "access_token=$GITEE_TOKEN" -F "file=@$f"
-            existing+=$'\n'"$name"
-          done
+              remote=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .size) // empty' <<<"$list")
+              if [ "$remote" = "$size" ]; then echo "已核对 $name（$size 字节）"; return 0; fi
+              if [ -n "$remote" ]; then echo "::error::$name 在 Gitee 上大小不同，请先删除旧附件"; return 1; fi
+              if [ "$try" -eq 4 ]; then break; fi
+              echo "上传 $name（第 $try 次）"
+              curl -4 -sS --http1.1 -H 'Expect:' --fail-with-body --connect-timeout 20 --max-time 1200 \
+                -o /dev/null -w "$name HTTP %{response_code}, uploaded %{size_upload} bytes in %{time_total}s\n" \
+                -X POST "$api/releases/$id/attach_files" --form-string "access_token=$GITEE_TOKEN" -F "file=@$f" \
+                || echo "::warning::$name 第 $try 次上传失败"
+            done
+            echo "::error::$name 上传失败"; return 1
+          }
+          export -f upload
+          export api id
+
+          printf '%s\0' "${upload_list[@]}" | xargs -0 -P 3 -I{} bash -c 'upload "$1"' _ {}
+          # 客户端看到校验清单才会从 Gitee 自动更新，必须等分卷全部到齐后再传。
+          upload "$work/SHA256SUMS.txt"
           echo "已同步到 https://gitee.com/$GITEE_REPO/releases/tag/$TAG"
