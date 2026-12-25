@@ -1,6 +1,6 @@
 import os
 import re
-from modules.answer_format import align_ai_answers
+from modules.answer_format import course_name, align_ai_answers, answer_kind, normalize_answer, unique_questions, valid_ai_answer
 from modules.diagram import image_html, prepare_diagram, word_image
 import sys
 
@@ -91,9 +91,28 @@ def get_export_label(question, content_type):
         return f"[{label}]"
 
     confidence = question.get("answer_confidence") if content_type == "answer" else None
+    cited = " | 有资料引用" if content_type == "answer" and has_sources(question) else ""
     if isinstance(confidence, (int, float)):
-        return f"[{label} · AI生成 | 置信度 {confidence:.2f}]"
-    return f"[{label} · AI生成]"
+        return f"[{label} · AI生成 | 置信度 {confidence:.2f}{cited}]"
+    return f"[{label} · AI生成{cited}]"
+
+
+def has_sources(question):
+    return question.get("answer_source") == "ai" and bool((question.get("evidence") or {}).get("sources"))
+
+
+def evidence_lines(question):
+    """AI 答案的出处和数据差异。只说明引用了什么资料，不表示答案已经过人工核对。"""
+    evidence = question.get("evidence")
+    if question.get("answer_source") != "ai" or not question.get("answer") or not evidence:
+        return []
+    lines = [f"依据：{source.get('title')}，{source.get('location')}：“{source.get('quote')}”"
+             for source in evidence.get("sources") or []]
+    if evidence.get("sources") == []:
+        lines.append("已查资料，未找到可引用的依据，请核对答案。")
+    if evidence.get("conflict"):
+        lines.append(f"数据差异：{evidence['conflict']}")
+    return [re.sub(r"\s+", " ", line) for line in lines]
 
 
 def normalize_ai_content(text, source):
@@ -155,6 +174,9 @@ def export_to_markdown(questions, file_path, include_answers=True):
                 analysis_title = get_export_label(q, "analysis")
                 analysis = normalize_ai_content(q['analysis'], q.get("analysis_source"))
                 f.write(f"\n**{analysis_title}**\n{normalize_markdown_images(analysis)}\n")
+            if include_answers:
+                for line in evidence_lines(q):
+                    f.write(f"\n> {line}\n")
                 
             # 练习版依靠作答线和自然留白分隔题目，避免打印出突兀的黑色横线。
             f.write("\n---\n\n" if include_answers else "\n\n")
@@ -182,6 +204,9 @@ def export_to_txt(questions, file_path, include_answers=True):
                 analysis = normalize_ai_content(q['analysis'], q.get("analysis_source"))
                 ana_txt = strip_image_markers(analysis)
                 f.write(f"  {get_export_label(q, 'analysis')}: {ana_txt}\n")
+            if include_answers:
+                for line in evidence_lines(q):
+                    f.write(f"  {line}\n")
                 
             if include_answers:
                 f.write("\n" + "-"*30 + "\n\n")
@@ -216,8 +241,88 @@ def group_questions_by_type(questions):
     return [(t, groups[t]) for t in order]
 
 
+_CN_DIGITS = "零一二三四五六七八九"
+_ORDINAL = r"(\d+(?:\.\d+)*|[零一二三四五六七八九十]+)"
+# 只认明确的序号：“第三章”“3.1 扩散”“三、扩散”“综合测试三”。“二元合金相图”开头的“二”不是序号。
+_CHAPTER_ORDINALS = (
+    re.compile(rf"^(第)\s*{_ORDINAL}\s*(?:章|节|单元|部分|讲|篇|课|套|组|次)"),
+    re.compile(rf"^(){_ORDINAL}\s*[、.．](?!\d)"),
+    re.compile(r"^()(\d+(?:\.\d+)+|\d+(?=\s))"),
+    re.compile(rf"^(.*[^\d.零一二三四五六七八九十]){_ORDINAL}$"),
+)
+
+
+def cn_number(number):
+    """1～99 的中文数字，用于标题编号。"""
+    if not 0 < number < 100:
+        return str(number)
+    tens, ones = divmod(number, 10)
+    return ((_CN_DIGITS[tens] if tens > 1 else "") + "十" if tens else "") + (_CN_DIGITS[ones] if ones else "")
+
+
+def _chapter_ordinal(name):
+    """返回 (序号前的文字, 序号)。没有序号时返回 None。"""
+    for pattern in _CHAPTER_ORDINALS:
+        match = pattern.match(name)
+        if match:
+            text = match.group(2)
+            if text[0].isdigit():
+                return match.group(1).strip(), tuple(int(part) for part in text.split("."))
+            tens, ten, ones = text.rpartition("十")
+            if len(tens) > 1 or len(ones) > 1:
+                continue
+            value = (_CN_DIGITS.index(tens) if tens else 1) * 10 if ten else 0
+            return match.group(1).strip(), (value + (_CN_DIGITS.index(ones) if ones else 0),)
+    return None
+
+
+def _chapter_key(question):
+    return course_name(question.get("course")), re.sub(r"\s+", " ", str(question.get("chapter") or "")).strip()
+
+
+def plan_chapters(questions):
+    """排好整份题库的章节次序，返回 {章节键: (次序, 显示名称)}。只有一个章节时返回空，不分二级标题。
+
+    带序号的同类章节按序号排，整组放在第一次出现的位置；其余按出现顺序；没有章节的题放在最后。
+    """
+    keys = list(dict.fromkeys(_chapter_key(q) for q in questions))
+    if len(keys) < 2:
+        return {}
+    first, ranks = {}, {}
+    for index, (course, name) in enumerate(keys):
+        ordinal = _chapter_ordinal(name)
+        group = (course, ordinal[0] if ordinal else None, None if ordinal else name)
+        ranks[course, name] = (not name, first.setdefault(group, index), ordinal[1] if ordinal else ())
+    several = len({course for course, name in keys if name}) > 1
+    plan = {}
+    for order, key in enumerate(sorted(keys, key=ranks.get)):
+        course, name = key
+        plan[key] = (order, (f"{course} {name}" if several and course else name) if name else "未标注章节")
+    return plan
+
+
+def split_chapters(questions, plan):
+    """把一个题型内的题按章节分组，返回 [(章节名称, 题目)]。plan 为空时整组返回，名称为 None。"""
+    if not plan:
+        return [(None, questions)]
+    groups = {}
+    for q in questions:
+        groups.setdefault(_chapter_key(q), []).append(q)
+    return [(plan[key][1], groups[key]) for key in sorted(groups, key=lambda key: plan[key][0])]
+
+
+def outline_sections(sections, questions):
+    """排版和目录共用的结构：[(题型, 题目, [(章节名称, 题目)])]，题目已按章节排好。"""
+    plan = plan_chapters(questions)
+    outline = []
+    for name, items in sections:
+        chapters = split_chapters(items, plan)
+        outline.append((name, [q for _, group in chapters for q in group], chapters))
+    return outline
+
+
 def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
-                   include_answers=True, layout="standard"):
+                   include_answers=True, layout="standard", pdf_index=False):
     questions = [prepare_diagram(q) for q in align_ai_answers(questions)]
     try:
         from docx import Document
@@ -421,6 +526,12 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
         if text_after:
             current_p.add_run(normalize_export_text_run(text_after))
 
+    def add_evidence(question):
+        for line in evidence_lines(question):
+            run = doc.add_paragraph().add_run(line)
+            run.font.size = Pt(9)
+            run.font.color.rgb = RGBColor(96, 96, 96)
+
     def add_diagram(paragraph, question):
         if not question.get("diagram_svg"):
             return
@@ -553,25 +664,37 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
     if standard:
         run_scam_start.font.size = Pt(9)
 
-    CN_NUM = "一二三四五六七八九十"
     total = len(questions)
     done = 0
     if standard:
-        sections = [(t, qs) for t, qs in group_questions_by_type(questions)]
+        sections = outline_sections(group_questions_by_type(questions), questions)
     else:
-        sections = [(None, questions)]
+        sections = [(None, questions, [(None, questions)])]
 
-    for sec_index, (type_name, section_questions) in enumerate(sections):
+    indexed_types = set()
+    for sec_index, (type_name, section_questions, chapters) in enumerate(sections):
         if type_name:
             h = doc.add_paragraph()
             h.paragraph_format.space_before = Pt(10)
             h.paragraph_format.space_after = Pt(4)
             h.paragraph_format.keep_with_next = True
-            num = CN_NUM[sec_index] if sec_index < len(CN_NUM) else str(sec_index + 1)
-            hr = h.add_run(f"{num}、{type_name}（共 {len(section_questions)} 题）")
+            hr = h.add_run(f"{cn_number(sec_index + 1)}、{type_name}（共 {len(section_questions)} 题）")
             hr.bold = True
             hr.font.size = Pt(12)
+        chapter_heads, start = {}, 1
+        for index, (chapter, group) in enumerate(chapters, 1):
+            if chapter:
+                chapter_heads[start] = f"（{cn_number(index)}）{chapter}（共 {len(group)} 题）"
+            start += len(group)
         for i, q in enumerate(section_questions, 1):
+            if i in chapter_heads:
+                ch = doc.add_paragraph()
+                ch.paragraph_format.space_before = Pt(7)
+                ch.paragraph_format.space_after = Pt(2)
+                ch.paragraph_format.keep_with_next = True
+                ch_run = ch.add_run(chapter_heads[i])
+                ch_run.bold = True
+                ch_run.font.size = Pt(11)
             done += 1
             if progress_callback:
                 progress_callback(done, total, f"正在处理第 {done}/{total} 题，渲染图片公式中...")
@@ -580,6 +703,11 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
             if standard:
                 p.paragraph_format.keep_with_next = bool(q['options'])
                 p.paragraph_format.space_before = Pt(3)
+            if pdf_index and not standard:
+                name = str(q.get("question_type") or "").strip() or "题目"
+                if name not in indexed_types:
+                    p.add_run(f"【{name}】").bold = True
+                    indexed_types.add(name)
             p.add_run(f"{i}. ")
             add_rich_text_to_paragraph(p, q['title'])
             # 选项
@@ -602,6 +730,8 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                 run.font.color.rgb = RGBColor(237, 125, 49) # 橙色
                 analysis = normalize_ai_content(q['analysis'], q.get("analysis_source"))
                 add_rich_text_to_paragraph(p_ana, analysis)
+            if include_answers:
+                add_evidence(q)
 
             if include_answers and not standard:
                 doc.add_paragraph("-" * 40)
@@ -614,7 +744,7 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
         ahr.bold = True
         ahr.font.size = Pt(14)
         ah.alignment = 1
-        for sec_index, (type_name, section_questions) in enumerate(sections):
+        for sec_index, (type_name, section_questions, chapters) in enumerate(sections):
             th = doc.add_paragraph()
             th.paragraph_format.space_before = Pt(6)
             th.add_run(f"{type_name}").bold = True
@@ -630,6 +760,7 @@ def export_to_docx(questions, file_path, progress_callback=None, watermark=True,
                     pa.add_run("　")
                     add_rich_text_to_paragraph(
                         pa, normalize_ai_content(q['analysis'], q.get("analysis_source")))
+                add_evidence(q)
 
     # 正文提示仅在文档开头出现一次；页内保护交给低透明度斜向水印，
     # 避免重复提示挤占题目和手写作答空间。
@@ -844,7 +975,117 @@ def _ensure_target_writable(target_pdf):
         raise RuntimeError(f"PDF 转换失败: 无法覆盖已存在的文件，请先在其他软件中关闭该 PDF！({err})")
 
 
-def _protect_pdf(source_pdf, target_pdf, watermark_bytes=None):
+def _heading_key(text):
+    return re.sub(r"\s+", "", text)
+
+
+def _section_locations(doc, outline, original):
+    """从实际排版后的标题定位，避免按每页题数估算。
+
+    返回 [(级别, 标题, 书签名, 题数, 页, 纵坐标)]。不同题型下的章节可能同名，只在所属题型内查找。
+    """
+    sections = []
+    for index, (name, items, chapters) in enumerate(outline, 1):
+        label = f"{cn_number(index)}、{name}"
+        heading = f"【{name}】" if original else f"{label}（共{len(items)}题）"
+        children = [] if original else [
+            [_heading_key(f"（{cn_number(n)}）{chapter}（共{len(group)}题）"), 2, f"（{cn_number(n)}）{chapter}", chapter, len(group), None]
+            for n, (chapter, group) in enumerate(chapters, 1) if chapter]
+        sections.append(([_heading_key(heading), 1, label, name, len(items), None], children))
+    current = []
+    for page in doc:
+        if all(entry[-1] for section, children in sections for entry in (section, *children)):
+            break
+        for block in page.get_text("blocks", sort=True):
+            text = _heading_key(block[4])
+            place = page.number, max(0, block[1] - 12)
+            for section, children in sections:
+                if section[-1] is None and section[0] in text:
+                    section[-1], current = place, children
+            for entry in current:
+                if entry[-1] is None and entry[0] in text:
+                    entry[-1] = place
+    return [(level, label, name, count, *place) for section, children in sections if section[-1]
+            for _, level, label, name, count, place in (section, *children) if place]
+
+
+def _add_pdf_directory(doc, locations):
+    """在正文前插入论文样式的两级目录：点线引到右对齐的页码。整行可点击，并生成书签。"""
+    import fitz
+
+    if not locations:
+        return
+    width, height = doc[0].rect.width, doc[0].rect.height
+    left, right, bottom, pitch, size = 80, width - 80, height - 80, 20, 12
+
+    # 先分页。题型标题不单独留在页底。
+    rows, number, y = [], 0, 145
+    for index, entry in enumerate(locations):
+        followed = entry[0] == 1 and index + 1 < len(locations) and locations[index + 1][0] == 2
+        if y + (pitch if followed else 0) > bottom:
+            number, y = number + 1, 85
+        rows.append((number, y))
+        y += pitch
+    pages = number + 1
+
+    def load(filename, fallback):
+        path = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", filename)
+        try:
+            return fitz.Font(fontfile=path)
+        except Exception:
+            return fitz.Font(fallback)
+
+    hei, song, times = load("simhei.ttf", "china-s"), load("simsun.ttc", "china-ss"), load("times.ttf", "tiro")
+    # 单独排好目录再插到正文前面，只对这几页的字体取子集，不改动正文里已有的字体。
+    front = fitz.open()
+    try:
+        for number in range(pages):
+            page = front.new_page(width=width, height=height)
+            text = fitz.TextWriter(page.rect)
+            if number == 0:
+                title = "目　录"
+                text.append(((width - hei.text_length(title, 16)) / 2, 100), title, font=hei, fontsize=16)
+            for (level, heading, _, count, target, _), (at, y) in zip(locations, rows):
+                if at != number:
+                    continue
+                font, start = (hei, left) if level == 1 else (song, left + 2 * size)
+                label, folio = f"{heading}（共 {count} 题）", str(target + 1)
+                fitted = min(size, size * (right - start - 70) / font.text_length(label, size))
+                text.append((start, y), label, font=font, fontsize=fitted)
+                folio_x = right - times.text_length(folio, size)
+                text.append((folio_x, y), folio, font=times, fontsize=size)
+                # 圆点都落在从右边界算起的同一组位置上，上下各行才能对齐。
+                step = 4.5
+                begin = right - step * int((right - start - font.text_length(label, fitted) - 5) / step)
+                end = right - step * (int((right - folio_x + 4) / step) + 1)
+                if end > begin:
+                    page.draw_line((begin, y - 1), (end + .01, y - 1), width=1, dashes=f"[0 {step}] 0", lineCap=1)
+            folio = _roman(number + 1)
+            text.append(((width - times.text_length(folio, 10.5)) / 2, height - 42), folio, font=times, fontsize=10.5)
+            text.write_text(page)
+        front.subset_fonts()
+        doc.insert_pdf(front, start_at=0)
+    finally:
+        front.close()
+
+    toc = []
+    for (level, _, name, _, target, top), (number, y) in zip(locations, rows):
+        doc[number].insert_link({"kind": fitz.LINK_GOTO, "from": fitz.Rect(left, y - 14, right, y + 5),
+                                 "page": target + pages, "to": fitz.Point(0, top)})
+        toc.append([level, name, target + pages + 1, top])
+    doc.set_toc(toc)
+    doc.set_page_labels([{"startpage": 0, "style": "R"}, {"startpage": pages, "style": "D"}])
+
+
+def _roman(number):
+    result = ""
+    for value, digits in ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        result += digits * (number // value)
+        number %= value
+    return result
+
+
+def _protect_pdf(source_pdf, target_pdf, watermark_bytes=None, sections=(), original=False):
     """加水印（可选）、按 PDF_PROTECTION_MODE 处理，并用 AES-256 限制编辑权限后保存。"""
     import secrets
 
@@ -884,6 +1125,7 @@ def _protect_pdf(source_pdf, target_pdf, watermark_bytes=None):
                 )
                 page.insert_image(watermark_rect, stream=watermark_bytes, overlay=True)
 
+        locations = _section_locations(pdf_doc, sections, original)
         if PDF_PROTECTION_MODE == "flatten":
             img_pdf = fitz.open()
             try:
@@ -891,10 +1133,12 @@ def _protect_pdf(source_pdf, target_pdf, watermark_bytes=None):
                     pix = page.get_pixmap(dpi=PDF_FLATTEN_DPI, alpha=False)
                     new_page = img_pdf.new_page(width=page.rect.width, height=page.rect.height)
                     new_page.insert_image(new_page.rect, stream=pix.tobytes("png"))
+                _add_pdf_directory(img_pdf, locations)
                 img_pdf.save(target_pdf, **save_options)
             finally:
                 img_pdf.close()
         else:
+            _add_pdf_directory(pdf_doc, locations)
             pdf_doc.save(target_pdf, **save_options)
     finally:
         pdf_doc.close()
@@ -913,6 +1157,7 @@ def export_to_pdf(questions, file_path, progress_callback=None, include_answers=
     import shutil
     import tempfile
 
+    questions = unique_questions(questions)
     total = len(questions)
     _ensure_target_writable(file_path)
     temp_dir = tempfile.mkdtemp(prefix="yunkao_pdf_")
@@ -960,7 +1205,7 @@ def export_to_pdf(questions, file_path, progress_callback=None, include_answers=
                 # 只有浏览器本身失败才退回 Office；加密保存失败（如目标文件被占用）直接报错
                 if progress_callback:
                     progress_callback(total, total, "正在加密保护 PDF...")
-                _protect_pdf(temp_pdf, file_path)
+                _protect_pdf(temp_pdf, file_path, sections=outline_sections(order_sections(group_questions_by_type(questions)), questions))
                 return
 
         temp_docx = os.path.join(temp_dir, "source.docx")
@@ -972,12 +1217,14 @@ def export_to_pdf(questions, file_path, progress_callback=None, include_answers=
             watermark=False,
             include_answers=include_answers,
             layout=layout,
+            pdf_index=True,
         )
         _convert_docx_with_office(temp_docx, temp_pdf, progress_callback, total)
         # 用 PyMuPDF 加防盗版水印 (绕过 WPS 渲染 VML 崩溃的 BUG)
         if progress_callback:
             progress_callback(total, total, "正在添加防盗版水印...")
-        _protect_pdf(temp_pdf, file_path, _build_pdf_watermark_png())
+        _protect_pdf(temp_pdf, file_path, _build_pdf_watermark_png(),
+                     outline_sections(group_questions_by_type(questions), questions), original=layout == "original")
     except Exception as e:
         raise RuntimeError(f"PDF 转换失败: {str(e)}")
     finally:
@@ -1186,9 +1433,10 @@ def _source_badge(question, content_type):
     if source != "ai":
         return ""
     confidence = question.get("answer_confidence") if content_type == "answer" else None
+    cited = " · 有资料引用" if content_type == "answer" and has_sources(question) else ""
     if isinstance(confidence, (int, float)):
-        return f'<span class="badge ai">AI 生成 · 置信度 {confidence:.0%}</span>'
-    return '<span class="badge ai">AI 生成</span>'
+        return f'<span class="badge ai">AI 生成 · 置信度 {confidence:.0%}{cited}</span>'
+    return f'<span class="badge ai">AI 生成{cited}</span>'
 
 
 # ---- 题型感知：排序、作答括号/填空横线回填、正确选项标记 ----
@@ -1196,21 +1444,11 @@ def _source_badge(question, content_type):
 TYPE_ORDER = ("单选", "多选", "不定项", "判断", "填空", "名词解释", "简答", "计算", "分析", "综合", "论述", "设计", "应用")
 HTML_BLANK = re.compile(r'[_＿]{2,}[ \t]*(\d{1,2})[ \t]*[_＿]{2,}|[_＿]{3,}')
 HTML_SLOT = re.compile(r'[（(][ \t\u00a0\u3000]*[）)]')
-CHOICE_ANSWER = re.compile(r'^[A-Ha-h](?:[\s,，、;；]*[A-Ha-h])*$')
-JUDGE_TRUE = ("对", "正确", "√", "✓", "T", "TRUE", "是", "Y")
-JUDGE_FALSE = ("错", "错误", "×", "✗", "F", "FALSE", "否", "N")
 _TOKEN = "\x00{}\x00"
 
 
 def question_kind(question):
-    question_type = str(question.get("question_type", "") or "")
-    if "判断" in question_type:
-        return "judge"
-    if "填空" in question_type:
-        return "fill"
-    if "选" in question_type or (question.get("options") and not any(k in question_type for k in LONG_ANSWER_KEYWORDS)):
-        return "choice"
-    return "open"
+    return answer_kind(question)
 
 
 def order_sections(sections):
@@ -1233,22 +1471,15 @@ def _choice_letters(question):
     if not answer:
         return []
     kind = question_kind(question)
-    options = question.get("options") or []
     if kind == "judge":
-        upper = answer.upper()
-        truth = True if upper in JUDGE_TRUE else False if upper in JUDGE_FALSE else None
-        if truth is not None:
-            words = JUDGE_TRUE if truth else JUDGE_FALSE
-            for index, option in enumerate(options):
-                body = re.sub(r'^[A-Ha-h][.．、]\s*', "", _plain_answer(option)).upper()
-                if body in words:
-                    return [chr(65 + index)]
-            return []
-    if CHOICE_ANSWER.match(answer):
-        return sorted(set(re.findall(r'[A-H]', answer.upper())))
-    labelled = re.findall(r'(?:^|[\s;；,，、])([A-Ha-h])\s*[.．、:：)）]', answer)
-    if labelled:
-        return sorted(set(letter.upper() for letter in labelled))
+        truth = normalize_answer(question, answer)
+        if truth in ("对", "错"):
+            return [letter for index, option in enumerate(question.get("options") or [])
+                    if normalize_answer(question, letter := _option_letter(option, index)) == truth]
+    if kind == "choice":
+        letters = normalize_answer(question, answer)
+        if valid_ai_answer(question, letters):
+            return list(letters)
     return []
 
 
@@ -1282,12 +1513,8 @@ def render_stem(question, image_cache):
         letters = _choice_letters(question)
         shown = "".join(letters)
         if kind == "judge":
-            plain = _plain_answer(answer).upper()
-            options = question.get("options") or []
-            if letters and options:
-                index = ord(letters[0]) - 65
-                plain = re.sub(r'^[A-Ha-h][.．、]\s*', "", _plain_answer(options[index])).upper() if index < len(options) else plain
-            shown = "√" if plain in JUDGE_TRUE else "×" if plain in JUDGE_FALSE else _plain_answer(answer)
+            plain = normalize_answer(question, answer)
+            shown = "√" if plain == "对" else "×" if plain == "错" else ""
         slots = list(HTML_SLOT.finditer(title))
         token = _TOKEN.format("S0")
         if slots:
@@ -1345,8 +1572,7 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
     import html as html_lib
 
     image_cache = image_cache or {}
-    cn_num = "一二三四五六七八九十"
-    sections = order_sections(group_questions_by_type(questions))
+    sections = outline_sections(order_sections(group_questions_by_type(questions)), questions)
     courses = {str(q.get("course") or "").strip() for q in questions} - {""}
     doc_title = title or (courses.pop() if len(courses) == 1 else "融智云考题库")
     answered = sum(1 for q in questions if (q.get("answer") or "").strip())
@@ -1382,17 +1608,30 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
                 f'<div class="ana"><div class="tag">解析{_source_badge(q, "analysis")}</div>'
                 f'<div class="ct">{rich_text_to_html(analysis, image_cache)}</div></div>'
             )
+        lines = evidence_lines(q)
+        if lines:
+            blocks.append('<div class="evidence">' + "<br>".join(html_lib.escape(line) for line in lines) + "</div>")
         return blocks
 
     toc, body, key = [], [], []
-    for s_index, (type_name, items) in enumerate(sections):
-        num = cn_num[s_index] if s_index < len(cn_num) else str(s_index + 1)
+    for s_index, (type_name, items, chapters) in enumerate(sections):
+        num = cn_number(s_index + 1)
         sid = f"s{s_index + 1}"
         type_html = html_lib.escape(type_name)
-        chips = "".join(f'<a href="#{sid}-{i}">{i}</a>' for i in range(1, len(items) + 1))
+        # 题号在题型内连续。chapter_heads 记录每章第一题的题号。
+        chapter_heads, chip_groups, start = {}, [], 1
+        for c_index, (chapter, group) in enumerate(chapters, 1):
+            chips = "".join(f'<a href="#{sid}-{i}">{i}</a>' for i in range(start, start + len(group)))
+            if chapter:
+                cid, chapter_html = f"{sid}-c{c_index}", html_lib.escape(chapter)
+                chapter_heads[start] = (f'<h3 class="chapter" id="{cid}">（{cn_number(c_index)}）{chapter_html}'
+                                        f'<small>（共 {len(group)} 题）</small></h3>')
+                chip_groups.append(f'<a class="toc-chapter" href="#{cid}">{chapter_html}<i>{len(group)}</i></a>')
+            chip_groups.append(f'<div class="chips">{chips}</div>')
+            start += len(group)
         toc.append(
             f'<div class="toc-sec" data-sec="{sid}"><a class="toc-head" href="#{sid}">'
-            f'<b>{num}</b>{type_html}<i>{len(items)}</i></a><div class="chips">{chips}</div></div>'
+            f'<b>{num}</b>{type_html}<i>{len(items)}</i></a>{"".join(chip_groups)}</div>'
         )
         body.append(
             f'<section class="sec" id="{sid}"><h2><span class="sec-no">{num}</span>'
@@ -1430,6 +1669,7 @@ def build_export_html(questions, include_answers=True, image_cache=None, title=N
                 lines = get_practice_box_lines(q)
                 practice = f'<div class="work" style="--lines:{lines}" aria-hidden="true"><span>作答区</span></div>'
 
+            body.append(chapter_heads.get(i, ""))
             body.append(
                 f'<article class="q kind-{kind}{keep}" id="{qid}"><div class="stem"><span class="qno">{i}</span>'
                 f'<div class="stem-text">{stem_html}</div></div>'
@@ -1573,6 +1813,7 @@ img.fig {{ display:block; width:var(--w,auto); max-width:100%; height:auto; mix-
 .ans .tag {{ color:var(--ans); }} .ana .tag {{ color:var(--ana); }}
 .badge {{ letter-spacing:0; font-weight:500; padding:2px 7px; border-radius:4px; }}
 .badge.ai {{ background:#ede9fe; color:#5b3fc4; }}
+.evidence {{ font-size:.85em; line-height:1.6; opacity:.8; padding:2px 0 0 19px; overflow-wrap:anywhere; }}
 .score {{ display:inline-block; margin:0 6px; padding:0 7px; border-radius:10px; border:1px solid #d6dbe4; color:var(--muted);
   font:11.5px/1.7 var(--sans); vertical-align:2px; white-space:nowrap; }}
 .work {{ --gap:32px; --head:28px; display:none; margin:14px 0 0 40px; height:calc(var(--lines) * var(--gap) + var(--head)); border:1px solid var(--line); border-radius:8px; position:relative; }}
@@ -1604,6 +1845,10 @@ body.mode-answer .opts li.correct.symbol::after, body.mode-practice .q.open .opt
 .bno {{ font:600 .7em var(--sans); color:var(--muted); margin-right:1px; }}
 
 /* 参考答案附录 */
+.sec h3.chapter {{ margin:26px 0 2px; font:600 15.5px/1.5 var(--sans); }}
+.sec h3.chapter small {{ font-size:12.5px; font-weight:400; color:var(--muted); }}
+.toc-chapter {{ display:flex; gap:8px; padding:5px 10px 3px; color:var(--ink); text-decoration:none; font-size:12.5px; }}
+.toc-chapter i {{ margin-left:auto; font-style:normal; color:var(--muted); }}
 .key {{ display:none; margin-top:48px; padding-top:24px; border-top:2px solid var(--ink); }}
 .key h2 {{ font:700 22px var(--sans); text-align:center; letter-spacing:.08em; margin:0 0 6px; }}
 .key h3 {{ font:600 15px var(--sans); margin:26px 0 6px; padding-bottom:6px; border-bottom:1px solid var(--line); }}
@@ -1655,6 +1900,8 @@ body.hide-ana .ana {{ display:none; }}
   .sec h2 .sec-no {{ display:inline; width:auto; height:auto; background:none; color:#000; font-size:12pt; }}
   .sec h2 .sec-no::after {{ content:"、"; }}
   .sec h2 small {{ font-size:9.5pt; color:#000; }}
+  .sec h3.chapter {{ margin:10pt 0 1pt; font-size:11pt; }}
+  .sec h3.chapter small {{ font-size:9.5pt; color:#000; }}
 
   .q {{ padding:8pt 0 10pt; border-bottom:.5pt dashed #bbb; }}
   .qno {{ display:inline-block; width:auto; min-width:14pt; height:auto; margin:0; background:none; color:#000; font:700 10.5pt/1.75 var(--sans); border-radius:0; }}
@@ -1679,7 +1926,7 @@ body.hide-ana .ana {{ display:none; }}
   .work span {{ top:1mm; left:2.5mm; font-size:7.5pt; color:#777; }}
 
   .stem, .fig-wrap, .opts, .work, .tag, .key-no {{ break-inside:avoid; }}
-  .sec h2, .key h3, .starts-tall .tag {{ break-after:avoid; }}
+  .sec h2, .sec h3.chapter, .key h3, .starts-tall .tag {{ break-after:avoid; }}
   .ans.compact {{ break-inside:avoid; }}
   .q.keep {{ break-inside:avoid; }}
   body.mode-answer .q:has(.answer-diagram), .key-item:has(.answer-diagram) {{ break-inside:avoid; }}

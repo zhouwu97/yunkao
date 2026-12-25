@@ -1,8 +1,9 @@
 namespace YunKao.Core.Presentation;
 
-/// <summary>Vertical adaptation of FlutterLiquidglass's position, pressure, bend and stretch springs.</summary>
+/// <summary>Position, pressure, bend and stretch springs of the selection lens. Position runs along the bar, Cross across it.</summary>
 public sealed class LiquidRailMotion
 {
+    private const double Elasticity = .5;
     private Spring _position, _pressure, _stretch, _cross, _bend, _crossBend;
     private double _angle = Math.PI / 2;
     public double Position => _position.Value;
@@ -38,17 +39,18 @@ public sealed class LiquidRailMotion
         while (remaining > 1e-9)
         {
             double dt = Math.Min(remaining, 1.0 / 180);
-            _position.Step(dt, 260, Held ? 22 : 17);
-            _cross.Step(dt, 260, Held ? 22 : 17);
-            _pressure.Step(dt, 310, 18);
+            // Close to critical damping: the lens reads as firm glass, not as gel.
+            _position.Step(dt, 440, Held ? 38 : 36);
+            _cross.Step(dt, 440, Held ? 38 : 36);
+            _pressure.Step(dt, 460, 36);
             double speed = Math.Sqrt(_position.Velocity * _position.Velocity + _cross.Velocity * _cross.Velocity);
             if (speed > 16) _angle = Math.Atan2(_position.Velocity, _cross.Velocity);
-            _stretch.Target = Math.Min(speed / 2400, .25);
-            _stretch.Step(dt, 230, 15);
-            _bend.Target = Math.Clamp((_position.Target - Position) * .12, -11, 11);
-            _bend.Step(dt, 190, 14);
-            _crossBend.Target = Math.Clamp((_cross.Target - Cross) * .12, -11, 11);
-            _crossBend.Step(dt, 190, 14);
+            _stretch.Target = Math.Min(speed / 2400, .25) * Elasticity;
+            _stretch.Step(dt, 460, 36);
+            _bend.Target = Math.Clamp((_position.Target - Position) * .12, -11, 11) * Elasticity;
+            _bend.Step(dt, 420, 34);
+            _crossBend.Target = Math.Clamp((_cross.Target - Cross) * .12, -11, 11) * Elasticity;
+            _crossBend.Step(dt, 420, 34);
             remaining -= dt;
         }
     }

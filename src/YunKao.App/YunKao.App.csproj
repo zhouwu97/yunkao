@@ -53,6 +53,7 @@
     <Content Include="..\..\modules\answer_format.py" Link="modules\answer_format.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\modules\word_math.py" Link="modules\word_math.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\modules\exporter.py" Link="modules\exporter.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
+    <Content Include="..\..\modules\document_reader.py" Link="modules\document_reader.py" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\modules\diagram.py;..\..\modules\fe-carbon.svg" Link="modules\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="Assets\Guga-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" />
     <Content Include="..\..\worker\YunKao.Worker.exe" Link="worker\YunKao.Worker.exe" CopyToOutputDirectory="PreserveNewest" ExcludeFromResourceIndex="true" Condition="Exists('..\..\worker\YunKao.Worker.exe')" />
@@ -73,4 +74,11 @@
     <PublishReadyToRun>False</PublishReadyToRun>
     <PublishTrimmed>False</PublishTrimmed>
   </PropertyGroup>
+  <!-- 应用优先运行打包好的 Worker。源码更新后忘记重新打包，修复就不会生效，因此直接中止构建。 -->
+  <Target Name="CheckWorkerIsCurrent" BeforeTargets="PrepareForBuild"
+          Inputs="..\..\worker\worker_main.py;..\..\worker\protocol.py;..\..\modules\question_parser.py;..\..\modules\answer_format.py;..\..\modules\word_math.py;..\..\modules\exporter.py;..\..\modules\diagram.py;..\..\modules\document_reader.py;..\..\modules\fe-carbon.svg"
+          Outputs="..\..\worker\YunKao.Worker.exe">
+    <Error Condition="Exists('..\..\worker\YunKao.Worker.exe')"
+           Text="YunKao.Worker.exe 比 Python 源码旧，请先运行 tools\build-worker.ps1 -PackageForApp 重新打包。" />
+  </Target>
 </Project>

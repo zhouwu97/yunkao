@@ -4,7 +4,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
-from modules.answer_format import is_choice_type, is_placeholder_answer
+from modules.answer_format import answer_kind, normalize_answer, is_choice_type, is_placeholder_answer, split_merged_last_option
 
 DEBUG = False  # 设为 True 开启判断题诊断日志
 
@@ -164,7 +164,7 @@ def _build_option_records(target):
 
 
 def _is_judgment_type(question_type):
-    return "判断" in (question_type or "")
+    return answer_kind({"question_type": question_type}) == "judge"
 
 
 def _is_fill_type(question_type):
@@ -173,7 +173,7 @@ def _is_fill_type(question_type):
 
 def _is_subjective_type(question_type):
     q_type = question_type or ""
-    return any(token in q_type for token in ("简答", "计算", "名词解释", "论述", "综合"))
+    return any(token in q_type for token in ("简答", "计算", "名词解释", "论述", "综合", "改错", "纠错", "辨析"))
 
 
 def _extract_raw_answer(target, content_div):
@@ -202,42 +202,8 @@ def _extract_raw_answer(target, content_div):
 
 def _normalize_judgment_answer(answer_text, option_records):
     """判断题答案标准化。输入可能是 A/B/对/错/True/False 等，统一返回 对/错。"""
-    normalized = re.sub(r"\s+", "", answer_text or "")
-    if not normalized:
-        return ""
-
-    # 判断"对"和"错"分别对应哪个选项 label
-    positive_label = "A"
-    negative_label = "B"
-    positive_text = "对"
-    negative_text = "错"
-    for record in option_records[:2]:
-        option_text = re.sub(r"\s+", "", record.get("text", ""))
-        if any(token in option_text for token in ("对", "正确", "是", "√", "True")):
-            positive_label = record["label"]
-            positive_text = "对"
-        if any(token in option_text for token in ("错", "错误", "否", "×", "False")):
-            negative_label = record["label"]
-            negative_text = "错"
-
-    # 字母应先按页面上的选项映射，部分题库将“错误”放在 A。
-    if normalized.upper() == positive_label.upper():
-        return "对"
-    if normalized.upper() == negative_label.upper():
-        return "错"
-    if normalized.upper() in {"对", "正确", "TRUE", "YES", "√", "是"}:
-        return "对"
-    # 匹配负面答案
-    if normalized.upper() in {"错", "错误", "FALSE", "NO", "×", "否"}:
-        return "错"
-
-    # 兜底：如果原文包含"正确"或"错误"关键词
-    if "正确" in normalized or "对" in normalized:
-        return "对"
-    if "错误" in normalized or "错" in normalized:
-        return "错"
-
-    return answer_text.strip()
+    options = [f"{item['label']}. {item['text']}" for item in option_records]
+    return normalize_answer({"question_type": "判断题", "options": options}, answer_text)
 
 
 def _normalize_choice_answer(answer_text):
@@ -348,7 +314,7 @@ def parse_active_question(html_content, base_url=None):
             break
 
     option_records = []
-    if is_choice_type(question_type) or _is_judgment_type(question_type):
+    if is_choice_type(question_type) or _is_judgment_type(question_type) or re.search("改错|纠错|辨析", question_type):
         option_records = _build_option_records(target)
 
     raw_answer = _extract_raw_answer(target, content_div)
@@ -371,6 +337,13 @@ def parse_active_question(html_content, base_url=None):
                 pass
     elif _is_fill_type(question_type):
         answer_text = _extract_fill_answer(target, raw_answer)
+    elif re.search("改错|纠错|辨析", question_type):
+        # 有的页面 data-answer 只有“错”，具体改法在主观题答案节点中。
+        detail = _extract_subjective_answer(target, "")
+        answer_text = raw_answer.strip()
+        if not is_placeholder_answer(detail) and (
+                not answer_text or re.fullmatch(r"错误?|不对|不正确|×|[AB]", answer_text)):
+            answer_text = detail
     elif _is_subjective_type(question_type):
         answer_text = _extract_subjective_answer(target, raw_answer)
     else:
@@ -384,6 +357,8 @@ def parse_active_question(html_content, base_url=None):
         analysis_text = extract_rich_text(analysis_node).strip("\r\n")
 
     options = [f"{record['label']}. {record['text']}" for record in option_records if record["text"]]
+    if is_choice_type(question_type):
+        options = split_merged_last_option(options)
     marker = question_id or f"{question_type}|{title_text}|{'|'.join(options[:2])}"
 
     question = {
@@ -394,6 +369,15 @@ def parse_active_question(html_content, base_url=None):
         "page_info": page_info,
         "marker": marker,
     }
+    course = soup.select_one("#coursename")
+    if course:
+        question["course"] = course.get_text(strip=True)
+    chapter_id = content_div.get("data-chapterid") or content_div.get("data-chapter-id")
+    if chapter_id:
+        chapter = soup.find("select", id="chapter")
+        option = chapter.find("option", value=chapter_id) if chapter else None
+        if option:
+            question["chapter"] = option.get_text(strip=True)
     if not is_placeholder_answer(answer_text):
         question["answer"] = answer_text
         question["answer_source"] = "dom"

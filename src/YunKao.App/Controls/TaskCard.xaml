@@ -11,19 +11,16 @@
     xmlns:controls="using:YunKao.Controls"
     xmlns:helpers="using:YunKao.Helpers">
   <Grid>
-    <controls:GlassPanel x:Name="ExpandedRoot" Padding="16,13,16,16">
-      <StackPanel Spacing="10">
+    <controls:GlassPanel x:Name="ExpandedRoot" Padding="16,10,16,12" Background="{ThemeResource RailGlassTintBrush}">
+      <StackPanel Spacing="8">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <FontIcon Glyph="&#xE9F9;" FontSize="15" Foreground="{ThemeResource TextAccentBrush}" />
-            <TextBlock Text="提取任务" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-          </StackPanel>
-          <Button Grid.Column="1" Margin="0,-4,-5,-4"
+          <TextBlock Text="提取任务" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+          <Button Grid.Column="1" Margin="0,-2,-8,-2"
                   AutomationProperties.Name="更多任务操作"
                   ToolTipService.ToolTip="更多操作"
-                  Style="{StaticResource SidebarGlassIconButtonStyle}">
-            <FontIcon Glyph="&#xE712;" FontSize="13" />
+                  Style="{StaticResource SidebarIconButtonStyle}">
+            <FontIcon Glyph="&#xE712;" FontSize="14" />
             <Button.Flyout>
               <MenuFlyout Placement="RightEdgeAlignedTop">
                 <MenuFlyoutItem Text="新建提取任务（保留历史）" Command="{x:Bind ViewModel.RestartCommand}">
@@ -37,74 +34,141 @@
           </Button>
         </Grid>
 
-        <Border BorderBrush="{ThemeResource GlassRimBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,1">
-          <StackPanel Spacing="6">
-            <StackPanel Orientation="Horizontal" Spacing="7">
-              <Ellipse Width="7" Height="7" Fill="{x:Bind helpers:Ui.StatusBrush(ViewModel.StatusKind), Mode=OneWay}" />
-              <TextBlock Text="{x:Bind ViewModel.StatusLabel, Mode=OneWay}" Foreground="{ThemeResource TextPrimaryBrush}"
-                         FontWeight="SemiBold" FontSize="13" AutomationProperties.LiveSetting="Polite" />
-            </StackPanel>
-            <TextBlock Text="{x:Bind ViewModel.HintText, Mode=OneWay}" TextWrapping="Wrap" FontSize="12"
-                       LineHeight="18" Foreground="{ThemeResource TextSecondaryBrush}" />
-            <TextBlock FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}"
-                       Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}">
-              <Run Text="进度" /> <Run Text="{x:Bind ViewModel.Current, Mode=OneWay}" /><Run Text=" / " /><Run Text="{x:Bind ViewModel.Total, Mode=OneWay}" />
+        <!-- 状态与进度 -->
+        <StackPanel Spacing="6" Margin="0,-2,0,0">
+          <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{x:Bind helpers:Ui.StatusBrush(ViewModel.StatusKind), Mode=OneWay}" />
+            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.StatusLabel, Mode=OneWay}" Foreground="{ThemeResource TextPrimaryBrush}"
+                       TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="13.5" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock Grid.Column="2" FontSize="14" FontWeight="SemiBold" FontFamily="{StaticResource NumberFontFamily}" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextPrimaryBrush}" Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}">
+              <Run Text="{x:Bind ViewModel.Current, Mode=OneWay}" /><Run Text=" / " /><Run Text="{x:Bind ViewModel.Total, Mode=OneWay}" />
             </TextBlock>
-            <ProgressBar Value="{x:Bind ViewModel.ProgressPercent, Mode=OneWay}" AutomationProperties.Name="提取进度"
-                         Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}" Minimum="0" Maximum="100" Height="4" />
-          </StackPanel>
-        </Border>
+          </Grid>
+          <ProgressBar Value="{x:Bind ViewModel.ProgressPercent, Mode=OneWay}" AutomationProperties.Name="提取进度"
+                       Foreground="{ThemeResource TextAccentBrush}" Background="{ThemeResource RailButtonBrush}" CornerRadius="2.5"
+                       Visibility="{x:Bind ViewModel.HasProgress, Mode=OneWay}" Minimum="0" Maximum="100" MinHeight="5" Height="5">
+            <ProgressBar.Resources>
+              <x:Double x:Key="ProgressBarTrackHeight">5</x:Double>
+            </ProgressBar.Resources>
+          </ProgressBar>
+          <TextBlock Text="{x:Bind ViewModel.HintText, Mode=OneWay}" TextWrapping="Wrap" FontSize="12.5"
+                     LineHeight="19" Foreground="{ThemeResource TextSecondaryBrush}" />
+        </StackPanel>
 
-        <Button Content="{x:Bind ViewModel.ActionLabel, Mode=OneWay}"
-                Command="{x:Bind ViewModel.PrimaryCommand}"
-                Visibility="{x:Bind ViewModel.ShowPrimaryAction, Mode=OneWay}"
-                Style="{x:Bind helpers:Ui.ToneStyle(ViewModel.Tone), Mode=OneWay}"
-                HorizontalAlignment="Stretch"
-                MinHeight="36" />
-
-        <Button Content="停止任务，保留题目" Command="{x:Bind ViewModel.StopCommand}"
-                Visibility="{x:Bind ViewModel.ShowStop, Mode=OneWay}"
-                Style="{StaticResource SidebarButtonStyle}" HorizontalAlignment="Stretch" />
+        <!-- 主操作；停止是旁边的方形图标按钮 -->
+        <Grid ColumnSpacing="8" Visibility="{x:Bind helpers:Ui.Either(ViewModel.ShowPrimaryAction, ViewModel.ShowStop), Mode=OneWay}">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <Button Content="{x:Bind ViewModel.ActionLabel, Mode=OneWay}"
+                  Command="{x:Bind ViewModel.PrimaryCommand}"
+                  Visibility="{x:Bind ViewModel.ShowPrimaryAction, Mode=OneWay}"
+                  Style="{x:Bind helpers:Ui.ToneStyle(ViewModel.Tone), Mode=OneWay}"
+                  HorizontalAlignment="Stretch" MinHeight="38" CornerRadius="10" Padding="8,4" />
+          <Button Grid.Column="1" Command="{x:Bind ViewModel.StopCommand}"
+                  AutomationProperties.Name="{x:Bind ViewModel.StopLabel, Mode=OneWay}"
+                  ToolTipService.ToolTip="{x:Bind ViewModel.StopLabel, Mode=OneWay}"
+                  Visibility="{x:Bind ViewModel.ShowStop, Mode=OneWay}"
+                  Width="38" MinHeight="38" Padding="0" CornerRadius="10" Style="{StaticResource SidebarButtonStyle}">
+            <FontIcon Glyph="&#xE71A;" FontSize="13" />
+          </Button>
+        </Grid>
 
         <Button Content="{x:Bind ViewModel.RestoreLabel, Mode=OneWay}" Command="{x:Bind ViewModel.RestoreCommand}"
-                Visibility="{x:Bind ViewModel.HasInterrupted, Mode=OneWay}"
+                Visibility="{x:Bind ViewModel.HasInterrupted, Mode=OneWay}" MinHeight="38" CornerRadius="10"
                 Style="{StaticResource SidebarButtonStyle}" HorizontalAlignment="Stretch" />
 
-        <StackPanel Spacing="8" Visibility="{x:Bind ViewModel.HasQuestions, Mode=OneWay}">
-          <Rectangle Height="1" Fill="{ThemeResource SidebarDividerBrush}" Margin="0,2,0,0" />
+        <!-- 提取选项：等待登录或进入练习页时没有意义，先收起 -->
+        <StackPanel Spacing="2" Visibility="{x:Bind ViewModel.ShowTaskOptions, Mode=OneWay}">
+          <Rectangle Height="1" Fill="{ThemeResource RailButtonBrush}" Margin="0,2,0,2" />
+          <Grid ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="提取速度" FontSize="13" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextPrimaryBrush}" />
+            <ComboBox Grid.Column="1" SelectedIndex="{x:Bind ViewModel.SpeedIndex, Mode=TwoWay}" Background="Transparent"
+                      AutomationProperties.Name="提取速度" MinWidth="0" MinHeight="32" Width="80" FontSize="13" Margin="0,0,-8,0"
+                      ToolTipService.ToolTip="快速不额外等待，标准每题至少 0.45 秒，慢速每题至少 1 秒。提取中可随时切换。">
+              <ComboBoxItem Content="快速" />
+              <ComboBoxItem Content="标准" />
+              <ComboBoxItem Content="慢速" />
+            </ComboBox>
+          </Grid>
+
+          <Grid ColumnSpacing="6" Margin="0,-4,0,-4">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="AI 自动补答" FontSize="13" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextPrimaryBrush}" />
+            <Button Grid.Column="1" AutomationProperties.Name="配置 AI 服务" Click="OnAiSettingsClick"
+                    ToolTipService.ToolTip="配置接口、模型和 API Key" Style="{StaticResource SidebarIconButtonStyle}">
+              <FontIcon Glyph="&#xE713;" FontSize="14" />
+            </Button>
+            <controls:LiquidGlassToggleSwitch Grid.Column="2" IsOn="{x:Bind ViewModel.AiEnabled, Mode=TwoWay}"
+                AutomationProperties.Name="AI 自动补答" Style="{StaticResource LiquidGlassToggleStyle}"
+                ToolTipService.ToolTip="暂停或导出答案时，将新缺答题、课程章节和相关平台原题与答案解析发送给所选 AI 服务商，可能产生费用。关闭后已排队的补答会继续。" />
+          </Grid>
+          <TextBlock Text="请点齿轮配置 AI 服务，配置好后才会自动补答。" TextWrapping="Wrap"
+                     Visibility="{x:Bind ViewModel.AiNeedsSetup, Mode=OneWay}"
+                     FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+        </StackPanel>
+
+        <StackPanel Spacing="7" Visibility="{x:Bind ViewModel.HasQuestions, Mode=OneWay}">
+          <Rectangle Height="1" Fill="{ThemeResource RailButtonBrush}" />
           <Grid>
-            <TextBlock Style="{StaticResource SmallLabelStyle}" VerticalAlignment="Center">
+            <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center">
               <Run Text="导出已存" /> <Run Text="{x:Bind ViewModel.SavedCount, Mode=OneWay}" /> <Run Text="题" />
             </TextBlock>
             <TextBlock Text="{x:Bind ViewModel.ExportStateText, Mode=OneWay}" HorizontalAlignment="Right" FontSize="12" Visibility="{x:Bind ViewModel.IsExporting, Mode=OneWay}" Foreground="{ThemeResource TextAccentBrush}" />
           </Grid>
+          <Button Content="{x:Bind ViewModel.Backfill.Label, Mode=OneWay}"
+                  Visibility="{x:Bind ViewModel.Backfill.ShowButton, Mode=OneWay}"
+                  IsEnabled="{x:Bind ViewModel.Backfill.Enabled, Mode=OneWay}" Click="OnFillMissingClick"
+                  ToolTipService.ToolTip="仅补全当前任务中缺少答案的题目，不会开启自动补全"
+                  HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
+          <TextBlock Text="{x:Bind ViewModel.Backfill.Hint, Mode=OneWay}" TextWrapping="Wrap"
+                     Visibility="{x:Bind ViewModel.Backfill.ShowHint, Mode=OneWay}"
+                     AutomationProperties.LiveSetting="Polite" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+          <Button Content="重新作答 AI 补的答案"
+                  Visibility="{x:Bind ViewModel.CanRedoAnswers, Mode=OneWay}" Click="OnRedoAnswersClick"
+                  ToolTipService.ToolTip="对 AI 答案不放心，或换了更好的模型、导入了教材时使用。不会改动平台答案"
+                  HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
           <Button Content="取消等待，继续补答" Command="{x:Bind ViewModel.CancelExportWaitCommand}"
                   Visibility="{x:Bind ViewModel.WaitingForAnswers, Mode=OneWay}"
                   Style="{StaticResource SidebarButtonStyle}" HorizontalAlignment="Stretch" />
-          <Grid ColumnSpacing="6">
+          <Grid ColumnSpacing="7">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button Content="PDF" Command="{x:Bind ViewModel.ExportCommand}" CommandParameter="pdf" HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
+            <Button Content="PDF" ToolTipService.ToolTip="自动去重，按题型和章节排序，生成可点击的两级目录和 PDF 书签" Command="{x:Bind ViewModel.ExportCommand}" CommandParameter="pdf" HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
             <Button Grid.Column="1" Content="DOCX" Command="{x:Bind ViewModel.ExportCommand}" CommandParameter="docx" HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
-            <Button Grid.Column="2" AutomationProperties.Name="更多导出格式" ToolTipService.ToolTip="更多导出格式" Style="{StaticResource SidebarButtonStyle}" Padding="8,4">
-              <FontIcon Glyph="&#xE712;" FontSize="12" />
+            <Button Grid.Column="2" AutomationProperties.Name="更多导出方式" ToolTipService.ToolTip="更多导出方式" Style="{StaticResource SidebarButtonStyle}" Width="40" Padding="0">
+              <FontIcon Glyph="&#xE712;" FontSize="13" />
               <Button.Flyout>
                 <MenuFlyout Placement="RightEdgeAlignedBottom">
                   <MenuFlyoutItem Text="导出 Markdown (.md)" Command="{x:Bind ViewModel.ExportCommand}" CommandParameter="md" />
                   <MenuFlyoutItem Text="导出纯文本 (.txt)" Command="{x:Bind ViewModel.ExportCommand}" CommandParameter="txt" />
+                  <MenuFlyoutSeparator />
+                  <MenuFlyoutItem Text="按章节、题型导出…" Click="OnFilteredExportClick" IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}" />
                 </MenuFlyout>
               </Button.Flyout>
             </Button>
           </Grid>
-          <Button Content="按章节、题型导出…" Click="OnFilteredExportClick"
-                  IsEnabled="{x:Bind ViewModel.CanExport, Mode=OneWay}"
-                  HorizontalAlignment="Stretch" Style="{StaticResource SidebarButtonStyle}" />
-          <CheckBox Content="练习版（隐藏答案与解析）" IsChecked="{x:Bind ViewModel.PracticeMode, Mode=TwoWay}"
-                    HorizontalAlignment="Stretch" MinHeight="36" FontSize="12" MinWidth="0" Padding="0"
-                    ToolTipService.ToolTip="{x:Bind ViewModel.ExportVersionText, Mode=OneWay}" />
+          <Grid Margin="0,-6,0,-8">
+            <TextBlock Text="练习版（隐藏答案）" FontSize="12.5" VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+            <controls:LiquidGlassToggleSwitch IsOn="{x:Bind ViewModel.PracticeMode, Mode=TwoWay}" HorizontalAlignment="Right"
+                AutomationProperties.Name="练习版，隐藏答案与解析" Style="{StaticResource LiquidGlassToggleStyle}"
+                ToolTipService.ToolTip="{x:Bind ViewModel.ExportVersionText, Mode=OneWay}" />
+          </Grid>
         </StackPanel>
       </StackPanel>
     </controls:GlassPanel>
@@ -116,12 +180,13 @@
             Height="52"
             Padding="0"
             HorizontalAlignment="Center"
+            HorizontalContentAlignment="Center"
             AutomationProperties.Name="任务面板"
             AutomationProperties.ItemStatus="{x:Bind ViewModel.StatusLabel, Mode=OneWay}"
             ToolTipService.ToolTip="{x:Bind ViewModel.StatusLabel, Mode=OneWay}"
-            Style="{StaticResource SidebarIconButtonStyle}">
+            Style="{StaticResource SidebarNavItemStyle}">
       <Grid Width="52" Height="52">
-        <controls:GlassPanel x:Name="CompactGlass" Padding="0" CornerRadius="16" />
+        <controls:GlassPanel x:Name="CompactGlass" Padding="0" CornerRadius="16" Background="{ThemeResource RailGlassTintBrush}" />
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="1">
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
             <Ellipse Width="6" Height="6" Fill="{x:Bind helpers:Ui.StatusBrush(ViewModel.StatusKind), Mode=OneWay}" />

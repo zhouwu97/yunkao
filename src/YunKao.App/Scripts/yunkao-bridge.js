@@ -96,10 +96,14 @@
     return findActiveQuestionRoot()?.closest?.(".swiper-container, .swiper")?.swiper;
   }
 
+  function nextButton() {
+    return availableButton(document.querySelector("#student_practice_swiper")
+      ? ".swiper-button-next" : ".swiper-button-next, .next-question, [data-action='next'], button[aria-label*='下一']");
+  }
+
   function next() {
     if (isLoadingVisible() || slider()?.animating) return false;
-    const button = availableButton(document.querySelector("#student_practice_swiper")
-      ? ".swiper-button-next" : ".swiper-button-next, .next-question, [data-action='next'], button[aria-label*='下一']");
+    const button = nextButton();
     if (!button) return false;
     button.click();
     return true;
@@ -119,11 +123,13 @@
     if (slider()?.animating) return null;
     const state = readMarker();
     const active = state && findActiveQuestionRoot();
-    return active ? { ...state, html: active.outerHTML, chapter: readChapter(active) } : null;
+    return active ? { ...state, html: active.outerHTML, chapter: readChapter(active),
+      course: document.querySelector("#coursename")?.textContent?.trim() || "" } : null;
   }
 
   // 每轮只操作同一道题。由宿主轮询，暂停或停止后没有遗留定时器继续点击。
   let turn = null;
+  const useButtons = new WeakSet();
   function advance(request) {
     const now = Date.now();
     if (turn?.id !== request.id) {
@@ -160,9 +166,35 @@
       }
       return "preloading";
     }
-    if (turn.clicks >= 3 || !next()) return "waiting";
+    if (turn.clicks >= 3) return "waiting";
+    const button = nextButton();
+    if (!button) return "waiting";
+    // 已渲染的虚拟列表按索引前进一题。保留 transitionEnd，使网页照常追加下一批。
+    // 只在首次尝试使用；未切换时由原按钮重试，同一轮绝不同时滑动和点击。
+    const canSlide = turn.clicks === 0 && !returning && current > 0 &&
+      document.querySelector("#student_practice_swiper") && swiper?.activeIndex === current - 1 &&
+      swiper.virtual?.slides?.length > current && swiper.allowSlideNext !== false &&
+      !swiper.destroyed && swiper.enabled !== false && !swiper.params?.loop && !useButtons.has(swiper) &&
+      typeof swiper.slideTo === "function";
     turn.clicks++;
     turn.retryAt = now + 1500;
+    if (canSlide) {
+      turn.swiper = swiper;
+      try {
+        swiper.slideTo(current, 0, true);
+        // 零时长切换通常同步完成。题号、活动页和内容都已更新时，不再等宿主轮询。
+        if (!swiper.animating && swiper.activeIndex === current) {
+          const updated = readMarker();
+          if (updated && Number(updated.current) === current + 1 && updated.marker !== state.marker)
+            return "moved";
+        }
+      } catch {
+        // 组件可能在回调中重绘，等下一轮先核对题号再决定是否重试。
+      }
+    } else {
+      if (turn.swiper) useButtons.add(turn.swiper);
+      button.click();
+    }
     return "clicked";
   }
 

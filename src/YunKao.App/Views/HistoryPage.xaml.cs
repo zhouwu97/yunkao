@@ -21,12 +21,14 @@ public sealed partial class HistoryPage : Page
     private async void OnRefreshClick(object sender, RoutedEventArgs args) => await ViewModel.LoadAsync(reset: true);
     private async void OnMoreClick(object sender, RoutedEventArgs args) => await ViewModel.LoadAsync(reset: false);
     private async void OnSearchChanged(object sender, TextChangedEventArgs args)
-        => await ViewModel.SearchAsync(((TextBox)sender).Text);
+        => await ViewModel.SearchAsync(SearchBox.Text);
+
+    private void OnRowSizeChanged(object sender, SizeChangedEventArgs args) => Helpers.RecordRows.Fit(sender);
+    private void OnRowChanging(ListViewBase sender, ContainerContentChangingEventArgs args) => Helpers.RecordRows.Divide(args);
 
     private void OnFindInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        SearchBox.Focus(FocusState.Keyboard);
-        SearchBox.SelectAll();
+        SearchBox.FocusInput(selectAll: true);
         args.Handled = true;
     }
 
@@ -36,7 +38,7 @@ public sealed partial class HistoryPage : Page
         else if (!string.IsNullOrWhiteSpace(SearchBox.Text))
         {
             SearchBox.Text = "";
-            SearchBox.Focus(FocusState.Keyboard);
+            SearchBox.FocusInput();
         }
         else App.MainWindow?.ShowPage(YunKao.Controls.NavigationTarget.Workspace);
     }

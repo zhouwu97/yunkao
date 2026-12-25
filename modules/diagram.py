@@ -19,6 +19,15 @@ _ATTRS = set("""
 """.split())
 _IRON = re.compile(r"(?:请)?(?:试)?(?:画出|绘制|绘出|画|作出|作)(?:简化的?)?(?:铁碳合金|铁碳|铁渗碳体|FeFe3C|FeC)(?:的)?相图(?:示意图)?[。.!！]?", re.I)
 
+_IRON_ANSWER = (
+    "以碳的质量分数为横坐标（0～6.69%）、温度为纵坐标，画出 Fe–Fe₃C 相图：\n"
+    "（1）标出 A（0，1538℃）、N（0，1394℃）、G（0，912℃）。\n"
+    "（2）包晶线 HJB，1495℃：H 0.09%、J 0.17%、B 0.53%，L＋δ→γ。\n"
+    "（3）共晶线 ECF，1148℃：E 2.11%、C 4.30%、F 6.69%，L→γ＋Fe₃C。\n"
+    "（4）共析线 PSK，727℃：P 0.0218%、S 0.77%、K 6.69%，γ→α＋Fe₃C。\n"
+    "（5）连接液相线 ABC 和 CD、固相线 AHJE、GS 线、ES 线和 GP、PQ 线，并标注各相区。"
+)
+
 
 def safe_svg(raw):
     """Accept a bounded static subset, then serialize a new SVG without external resources."""
@@ -75,12 +84,12 @@ def prepare_diagram(question):
     title = re.sub(r"[\s—–－-]", "", question.get("title", "")).replace("₃", "3")
     if _IRON.fullmatch(title):
         svg = _iron_diagram()
-        answer = question["answer"]
-        if svg and re.search(r"[┤├┼│─╲╱]", answer):
-            lines = [line for line in answer.splitlines() if not re.search(r"[┤├┼│─╲╱\\|]", line)]
-            answer = "\n".join(line for line in lines if re.search(r"[\u4e00-\u9fff]{3}", line))
-            answer = answer or "铁–渗碳体（Fe–Fe₃C）相图如下。"
-        return dict(question, answer=answer, diagram_svg=svg)
+        if svg:
+            # 图是固定的，文字也用同一套数值，避免 AI 文字和图中数据不一致。
+            # 模型引用的资料对应它自己的答案，不能挂到内置答案上。数据有差异时仍要提醒。
+            note = {"conflict": "图中采用通用数据（包晶 1495℃、共晶 1148℃、共析 727℃）。教材给出不同数值时以教材为准。"}
+            return dict(question, answer=_IRON_ANSWER, analysis="", answer_confidence=None, diagram_svg=svg,
+                        evidence=note if (question.get("evidence") or {}).get("conflict") else None)
     if question.get("diagram_svg"):
         return dict(question, diagram_svg=safe_svg(question["diagram_svg"]))
     return question

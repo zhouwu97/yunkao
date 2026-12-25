@@ -175,14 +175,17 @@ public static partial class ReleaseParser
             if (line.StartsWith("**Full Changelog**", StringComparison.Ordinal)) continue;
             line = Regex.Replace(line, @"^#{1,6}\s*", "");
             line = Regex.Replace(line, @"^(\s*)[-*+]\s+", "$1• ");
-            line = Regex.Replace(line, @"!\[[^\]]*\]\([^)]+\)", "");
-            line = Regex.Replace(line, @"\[([^\]]+)\]\([^)]+\)", "$1");
+            line = StripLinks(line);
             line = Regex.Replace(line, @"\*\*|__|`", "");
             lines.Add(line);
         }
         string text = string.Join("\n", lines);
         return Regex.Replace(text, @"\n{3,}", "\n\n").Trim();
     }
+
+    /// <summary>去掉图片，链接只留文字。</summary>
+    internal static string StripLinks(string line)
+        => Regex.Replace(Regex.Replace(line, @"!\[[^\]]*\]\([^)]+\)", ""), @"\[([^\]]+)\]\([^)]+\)", "$1");
 
     private static DateTimeOffset? ParseDate(string? value)
         => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset date) ? date : null;

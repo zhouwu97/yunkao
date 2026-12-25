@@ -19,7 +19,7 @@ public sealed partial class PageHeader : UserControl
 
     private void OnHeaderSizeChanged(object sender, SizeChangedEventArgs args)
     {
-        bool narrow = args.NewSize.Width < 640;
+        bool narrow = args.NewSize.Width < 420;
         Grid.SetRow(HeaderActions, narrow ? 1 : 0);
         Grid.SetColumn(HeaderActions, narrow ? 0 : 1);
         Grid.SetColumnSpan(HeaderActions, narrow ? 2 : 1);

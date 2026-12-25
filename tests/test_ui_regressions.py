@@ -723,6 +723,12 @@ class UiRegressionTests(unittest.TestCase):
             doc = fitz.open(path)
             try:
                 text = "".join(page.get_text() for page in doc)
+                self.assertEqual([row[1] for row in doc.get_toc()], ["单选题", "计算题"])
+                links = doc[0].get_links()
+                self.assertEqual(len(links), 2)
+                for link, (_, name, page) in zip(links, doc.get_toc()):
+                    self.assertEqual(link["page"], page - 1)
+                    self.assertIn(name, doc[page - 1].get_text())
                 self.assertTrue(doc.needs_pass or doc.metadata.get("encryption"))
                 self.assertFalse(doc.permissions & fitz.PDF_PERM_MODIFY)
                 self.assertTrue(doc.permissions & fitz.PDF_PERM_PRINT)
@@ -730,6 +736,86 @@ class UiRegressionTests(unittest.TestCase):
                 doc.close()
         self.assertIn("求卷积", text)
         self.assertIn("参考答案与解析", text)
+
+    def test_pdf_directory_follows_thesis_layout_and_stays_clickable(self):
+        import fitz
+        from modules.exporter import _add_pdf_directory
+
+        names = [f"题型{i}" for i in range(40)] + ["名称特别长的题型" * 8]
+        with fitz.open() as doc:
+            for i in range(len(names) * 4):
+                doc.new_page(width=595, height=842).insert_text((72, 72), f"body {i}")
+            _add_pdf_directory(doc, [(1, f"{i + 1}、{name}", name, 5, i * 4, 60) for i, name in enumerate(names)])
+            fronts = len(doc) - len(names) * 4
+            self.assertEqual(fronts, 2)
+            self.assertIn("目　录", doc[0].get_text())
+            self.assertNotIn("目　录", doc[1].get_text())
+            links = [link for page in doc.pages(0, fronts) for link in page.get_links()]
+            self.assertEqual([link["page"] for link in links], [i * 4 + fronts for i in range(len(names))])
+            self.assertEqual([row[1] for row in doc.get_toc()], names)
+            # 页码右端对齐，长名称不会压到页码。
+            words = [w for page in doc.pages(0, fronts) for w in page.get_text("words") if w[4].isdigit() and w[0] > 450]
+            self.assertEqual([int(w[4]) for w in words], [i * 4 + 1 for i in range(len(names))])
+            self.assertLess(max(w[2] for w in words) - min(w[2] for w in words), 0.5)
+            self.assertIn(f"body {4 * 3}", doc[links[3]["page"]].get_text())
+            self.assertEqual((doc[1].get_label(), doc[fronts].get_label()), ("II", "1"))
+
+    def test_chapters_are_ordered_by_number_and_shared_by_every_question_type(self):
+        from modules.exporter import cn_number, group_questions_by_type, outline_sections, plan_chapters
+
+        def make(kind, chapter, title="", course="材科基A_正考练习1"):
+            return {"title": title or f"{kind}{chapter}", "question_type": kind, "chapter": chapter, "course": course,
+                    "options": [], "answer": "答"}
+
+        def order(*chapters):
+            return [name for _, name in sorted(plan_chapters([make("问答题", c) for c in chapters]).values())]
+
+        self.assertEqual(order("综合测试十", "扩散", "综合测试三", "", "综合测试一", "综合测试十二"),
+                         ["综合测试一", "综合测试三", "综合测试十", "综合测试十二", "扩散", "未标注章节"])
+        self.assertEqual(order("第10章 相图", "第2章 缺陷", "第二十一章 高分子"), ["第2章 缺陷", "第10章 相图", "第二十一章 高分子"])
+        self.assertEqual(order("3.10 甲", "3.2 乙"), ["3.2 乙", "3.10 甲"])
+        # 这些开头不是序号，保持出现顺序。
+        self.assertEqual(order("铁碳相图", "三元合金相图", "二元合金相图", "3D打印"), ["铁碳相图", "三元合金相图", "二元合金相图", "3D打印"])
+        self.assertEqual(plan_chapters([make("问答题", "绪论"), make("计算题", "绪论")]), {})
+        self.assertEqual([cn_number(n) for n in (1, 10, 11, 20, 35, 100)], ["一", "十", "十一", "二十", "三十五", "100"])
+
+        questions = [make("名词解释", "扩散"), make("问答题", "测试二"), make("问答题", "扩散"), make("名词解释", "测试一")]
+        outline = outline_sections(group_questions_by_type(questions), questions)
+        self.assertEqual([[c for c, _ in chapters] for _, _, chapters in outline], [["扩散", "测试一"], ["扩散", "测试二"]])
+        self.assertEqual(sum(len(items) for _, items, _ in outline), 4)
+
+    def test_every_layout_shows_chapters_and_the_directory_jumps_to_them(self):
+        from docx import Document
+        import fitz
+        from modules import exporter
+
+        def make(kind, chapter, n):
+            return {"title": f"{kind}{chapter}第{n}问", "question_type": kind, "chapter": chapter, "course": "课",
+                    "options": [], "answer": "较长的答案" * 30, "analysis": ""}
+
+        questions = [make(kind, chapter, n) for n in range(6) for kind in ("名词解释", "问答题") for chapter in ("扩散", "测试二", "测试一")]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "a.docx")
+            exporter.export_to_docx(questions, path)
+            lines = [p.text for p in Document(path).paragraphs]
+            heads = [line for line in lines if line.startswith("（")]
+            self.assertEqual(heads, ["（一）扩散（共 6 题）", "（二）测试一（共 6 题）", "（三）测试二（共 6 题）"] * 2)
+            self.assertLess(lines.index("7. 名词解释测试一第0问"), lines.index("13. 名词解释测试二第0问"))
+            if not exporter.find_pdf_browser():
+                self.skipTest("未安装 Edge/Chrome")
+            for answers in (True, False):
+                pdf = os.path.join(temp_dir, f"{answers}.pdf")
+                exporter.export_to_pdf(questions, pdf, include_answers=answers, engine="browser")
+                with fitz.open(pdf) as doc:
+                    toc = doc.get_toc()
+                    self.assertEqual([row[:2] for row in toc], [[1, "名词解释"], [2, "扩散"], [2, "测试一"], [2, "测试二"],
+                                                                [1, "问答题"], [2, "扩散"], [2, "测试一"], [2, "测试二"]])
+                    kind = ""
+                    for link, (level, name, page) in zip(doc[0].get_links(), toc, strict=True):
+                        kind = name if level == 1 else kind
+                        text = doc[page - 1].get_text()
+                        self.assertEqual(link["page"], page - 1)
+                        self.assertIn(name if level == 1 else f"{kind}{name}第0问", text)
 
     def test_practice_export_hides_answers_and_uses_compact_spacing(self):
         from docx import Document

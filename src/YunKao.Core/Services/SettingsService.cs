@@ -186,6 +186,7 @@ public sealed class SettingsService
     public const int CurrentSchemaVersion = 3;
     public const string AppName = "YunKaoDesktop";
     public const string AiCredentialService = "YunKaoDesktop/AI";
+    public const string SearchCredentialService = "YunKaoDesktop/Search";
     public const string YunKaoCredentialService = "YunKaoDesktop";
     public const string SchoolCode = "u101441";
 
@@ -207,7 +208,16 @@ public sealed class SettingsService
 
     public string SettingsPath => Path.Combine(_root, "settings.json");
 
+    // 补答在后台线程读取配置。不加锁时，读取可能与设置页的保存冲突，并误判为配置损坏。
+    private readonly object _gate = new();
+    private AiRequestConfiguration? _lastUsableAi;
+
     public AppSettings Load()
+    {
+        lock (_gate) return LoadCore();
+    }
+
+    private AppSettings LoadCore()
     {
         AppSettings? settings = null;
         bool migrate = false;
@@ -268,6 +278,11 @@ public sealed class SettingsService
 
     public void Save(AppSettings settings, string? aiKey = null, string? yunkaoPassword = null)
     {
+        lock (_gate) SaveCore(settings, aiKey, yunkaoPassword);
+    }
+
+    private void SaveCore(AppSettings settings, string? aiKey, string? yunkaoPassword)
+    {
         ArgumentNullException.ThrowIfNull(settings);
         Normalize(settings);
         if (aiKey is not null)
@@ -289,11 +304,52 @@ public sealed class SettingsService
 
     public string GetAiKey(string provider) => _credentials.Get(AiCredentialService, provider) ?? "";
 
+    public AiRequestConfiguration LoadAiConfiguration()
+    {
+        var settings = Load();
+        return new AiRequestConfiguration
+        {
+            Provider = settings.AiProvider,
+            BaseUrl = settings.AiBaseUrl,
+            Model = settings.AiModel,
+            SupportsImages = settings.AiSupportsImages,
+            ApiKey = GetAiKey(settings.AiProvider),
+        };
+    }
+
+    /// <summary>
+    /// 供排队中的补答读取最新配置。新服务商还没填完时沿用上一份可用配置，已清除或替换的 Key 不再使用。
+    /// </summary>
+    public AiRequestConfiguration LoadAiConfigurationForQueue()
+    {
+        lock (_gate)
+        {
+            AiRequestConfiguration latest = LoadAiConfiguration();
+            if (latest.IsComplete) return _lastUsableAi = latest;
+            return _lastUsableAi is { } last && GetAiKey(last.Provider) == last.ApiKey ? last : latest;
+        }
+    }
+
     public void SetAiKey(string provider, string key)
     {
         if (string.IsNullOrWhiteSpace(key)) _credentials.Delete(AiCredentialService, provider);
         else _credentials.Set(AiCredentialService, provider, key.Trim());
     }
+
+    public string GetSearchKey() => _credentials.Get(SearchCredentialService, "tavily") ?? "";
+
+    public void SetSearchKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) _credentials.Delete(SearchCredentialService, "tavily");
+        else _credentials.Set(SearchCredentialService, "tavily", key.Trim());
+    }
+
+    public ResearchSettings LoadResearchSettings() => new(Load().AiResearch switch
+    {
+        "off" => ResearchMode.Off,
+        "web" => ResearchMode.Web,
+        _ => ResearchMode.Materials,
+    }, GetSearchKey());
 
     public string GetYunKaoPassword(string user)
     {
@@ -363,7 +419,10 @@ public sealed class SettingsService
     private static void Normalize(AppSettings settings)
     {
         settings.SchemaVersion = CurrentSchemaVersion;
+        if (!Enum.IsDefined(settings.ExtractionSpeed)) settings.ExtractionSpeed = ExtractionSpeed.Fast;
         settings.AiProvider = string.IsNullOrWhiteSpace(settings.AiProvider) ? "custom" : settings.AiProvider.Trim();
+        if (settings.AiResearch is not ("off" or "web")) settings.AiResearch = "materials";
+        settings.AiConcurrency = Math.Clamp(settings.AiConcurrency, 1, AiTaskQueue.MaximumConcurrency);
         settings.ExportPrefix = string.IsNullOrWhiteSpace(settings.ExportPrefix) ? "基础题库导出" : settings.ExportPrefix.Trim();
         settings.DefaultExportFormat = ExportPathGenerator.NormalizeExtension(settings.DefaultExportFormat).ToUpperInvariant();
         settings.AppearanceMaterial = AppearancePolicy.NormalizeMaterial(settings.AppearanceMaterial);

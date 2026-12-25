@@ -12,7 +12,11 @@ public static class GlassSettings
 {
     private static readonly UISettings SystemSettings = CreateSettings();
 
-    public static double TintOpacity { get; private set; } = 0.06;
+    private static string _material = "acrylic", _clarity = "standard";
+
+    public static double TintOpacity => TintOpacityFor(dark: false);
+    public static double TintOpacityFor(bool dark)
+        => AppearancePolicy.GetGlassTintOpacity(IsSolidRequested ? "solid" : _material, _clarity, dark);
     public static bool IsSolidRequested { get; private set; }
     public static bool IsSolid => IsSolidRequested || !SystemTransparencyEnabled || IsHighContrast;
     public static bool BlurEnabled => !IsSolid;
@@ -21,7 +25,7 @@ public static class GlassSettings
     public static void Update(string material, string clarity, bool appliedSolid)
     {
         IsSolidRequested = appliedSolid || AppearancePolicy.ResolveMaterial(material) == AppearanceMaterial.Solid;
-        TintOpacity = AppearancePolicy.GetGlassTintOpacity(IsSolidRequested ? "solid" : material, clarity);
+        (_material, _clarity) = (material, clarity);
         Changed?.Invoke(null, EventArgs.Empty);
     }
 

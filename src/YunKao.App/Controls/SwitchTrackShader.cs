@@ -18,7 +18,7 @@ internal readonly partial struct SwitchTrackShader(
         Float2 pixel = D2D.GetScenePosition().XY, p = pixel / scale;
         Float2 point = new(toRail.X * p.X + toRail.Y * p.Y + offset.X,
             toRail.Z * p.X + toRail.W * p.Y + offset.Y);
-        float radius = railSize.Y * 15 / 44;
+        float radius = railSize.Y * 14 / 44;
         Float2 half = new(railSize.X * .5f, radius);
         Float2 q = Hlsl.Abs(point - railSize * .5f) - half + radius;
         float d = Hlsl.Min(Hlsl.Max(q.X, q.Y), 0)

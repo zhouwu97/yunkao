@@ -45,6 +45,22 @@ public sealed class TaskPresentationTests
     }
 
     [Fact]
+    public void End_of_practice_offers_resume_and_finish_when_switching_practices()
+    {
+        var paused = new TaskSnapshot(ExtractionStatus.Paused, 12, true, false, false, IsPausedAtPracticeEnd: true);
+        var ready = TaskPresentation.From(paused);
+        Assert.Equal(TaskPrimaryAction.Resume, ready.PrimaryAction);
+        Assert.Equal("继续提取", ready.ActionLabel);
+        Assert.True(ready.ShowStop);
+        Assert.Equal("结束提取", ready.StopLabel);
+        var switching = TaskPresentation.From(paused with { IsPracticeReady = false });
+        Assert.Equal(TaskPrimaryAction.None, switching.PrimaryAction);
+        Assert.True(switching.ShowStop);
+        Assert.Equal("结束提取", switching.StopLabel);
+        Assert.Equal("停止任务，保留题目", TaskPresentation.From(paused with { IsPausedAtPracticeEnd = false }).StopLabel);
+    }
+
+    [Fact]
     public void ErrorUsesDangerToneAndAllowsRestartWithoutQuestions()
     {
         TaskPresentationState state = Map(ExtractionStatus.Error, practice: true);
@@ -129,9 +145,9 @@ public sealed class TaskPresentationTests
     }
 
     [Theory]
-    [InlineData("acrylic", "clear", 0.10)]
-    [InlineData("mica", "standard", 0.06)]
-    [InlineData("acrylic", "transparent", 0.02)]
+    [InlineData("acrylic", "clear", 0.76)]
+    [InlineData("mica", "standard", 0.60)]
+    [InlineData("acrylic", "transparent", 0.42)]
     [InlineData("solid", "transparent", 1.0)]
     public void GlassTintOpacityFollowsMaterialAndClarity(string material, string clarity, double expected)
         => Assert.Equal(expected, AppearancePolicy.GetGlassTintOpacity(material, clarity), 3);

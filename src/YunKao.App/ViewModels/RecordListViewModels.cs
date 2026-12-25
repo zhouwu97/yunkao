@@ -119,11 +119,21 @@ public sealed class SessionRow(ExtractionSessionRecord record)
 {
     public ExtractionSessionRecord Record { get; } = record;
     public string Title { get; } = string.IsNullOrWhiteSpace(record.Course) ? "练习题库" : record.Course;
-    public string Meta { get; } = $"{record.StartedAt.LocalDateTime:yyyy-MM-dd HH:mm} · {RecordStatusText.ForSession(record.Status)}";
-    public string Counts { get; } = $"{record.QuestionCount} 题"
-        + (record.DuplicateCount > 0 ? $" · 重复 {record.DuplicateCount}" : "")
-        + (record.ErrorCount > 0 ? $" · 异常 {record.ErrorCount}" : "")
-        + (record.AiCount > 0 ? $" · AI {record.AiCount} 题" : "");
+    public string Count { get; } = record.QuestionCount.ToString();
+    public string Status { get; } = RecordStatusText.ForSession(record.Status);
+    public string Time { get; } = Helpers.RecordRows.Time(record.StartedAt);
+    public string FullTime { get; } = $"{record.StartedAt.LocalDateTime:yyyy-MM-dd HH:mm}";
+    /// <summary>只在有重复、异常或 AI 补答时出现的补充说明。</summary>
+    public string Note { get; } = string.Join(" · ", new[]
+    {
+        record.DuplicateCount > 0 ? $"重复 {record.DuplicateCount}" : "",
+        record.ErrorCount > 0 ? $"异常 {record.ErrorCount}" : "",
+        record.AiCount > 0 ? $"AI {record.AiCount} 题" : "",
+    }.Where(text => text.Length > 0));
+    public string NarrowNote => string.Join(" · ", new[] { Status, Time, Note }.Where(text => text.Length > 0));
+    public bool IsSaved { get; } = (record.Status ?? "").Trim().ToLowerInvariant() is "idle" or "completed";
+    public bool IsInterrupted { get; } = (record.Status ?? "").Trim().ToLowerInvariant() is "interrupted" or "stopped" or "error" or "failed";
+    public bool IsActive => !IsSaved && !IsInterrupted;
     public string Url { get; } = record.SourceUrl ?? "";
     public bool HasUrl => !string.IsNullOrWhiteSpace(Url);
     public bool CanRestore => Record.QuestionCount > 0;
@@ -150,10 +160,18 @@ public sealed class ExportRow(ExportRecord record)
         : Path.GetFileName(record.FilePath);
     public string FilePath => Record.FilePath;
     public string Format => (Record.Format ?? "").ToUpperInvariant();
-    public string Meta => $"{Record.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm} · {Record.QuestionCount} 题 · "
-        + (Record.Filter is null ? "" : "已筛选 · ")
-        + $"{(Record.IncludeAnswers ? "答案版" : "练习版")} · {RecordStatusText.ForExport(Record.Status)}"
-        + (FileExists ? "" : " · 文件已移动或删除");
+    public string Time { get; } = Helpers.RecordRows.Time(record.CreatedAt);
+    public string FullTime { get; } = $"{record.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm}";
+    /// <summary>正常导出不再重复写“已导出”，只在失败或取消时提示。</summary>
+    public string Note { get; } = string.Join(" · ", new[]
+    {
+        File.Exists(record.FilePath) ? "" : "文件已移动或删除",
+        RecordStatusText.ForExport(record.Status) is var status && status != "已导出" ? status : "",
+        $"{record.QuestionCount} 题",
+        record.Filter is null ? "" : "已筛选",
+        record.IncludeAnswers ? "答案版" : "练习版",
+    }.Where(text => text.Length > 0));
+    public string NarrowNote => $"{Time} · {Note}";
     public bool CanReExport => !string.IsNullOrWhiteSpace(Record.SessionId);
     public bool ShowReExport => !FileExists && CanReExport;
 }
@@ -216,9 +234,12 @@ public sealed class DiagnosticsViewModel : PagedListViewModel<DiagnosticRow>
 
     public ObservableCollection<ReportItem> ReportItems { get; } = [];
 
-    public DiagnosticsViewModel()
+    /// <summary>页面会保留复用，每次显示时重新订阅。</summary>
+    public void Attach()
     {
+        Detach();
         TaskState.Activity.CollectionChanged += OnActivityChanged;
+        OnPropertyChanged(nameof(HasActivity));
     }
 
     /// <summary>页面卸载时解除对应用级集合的订阅，避免页面实例被长期持有。</summary>

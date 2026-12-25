@@ -9,7 +9,7 @@ public sealed record ReleaseAsset(string Name, string Url, long? Size);
 /// 一次检查得到的新版本信息。DownloadAssets 要么是 1 个完整 zip，
 /// 要么是按 part01..N 顺序排好的分卷（Gitee 单文件上限 100 MB）。
 /// </summary>
-public sealed class ReleaseInfo
+public sealed record ReleaseInfo
 {
     public const string SourceGitee = "Gitee";
     public const string SourceGitHub = "GitHub";
@@ -28,6 +28,14 @@ public sealed class ReleaseInfo
     public string? PackageFileName { get; init; }
 
     public List<ReleaseAsset> DownloadAssets { get; init; } = [];
+
+    /// <summary>保留同版镜像，从缓存恢复时也能按当前网络选择下载源。</summary>
+    public ReleaseInfo? Mirror { get; init; }
+
+    [JsonIgnore]
+    public bool HasMirror => CanAutoUpdate && Mirror is { CanAutoUpdate: true }
+        && Mirror.Version == Version && Mirror.Source != Source
+        && string.Equals(Mirror.PackageFileName, PackageFileName, StringComparison.OrdinalIgnoreCase);
 
     [JsonIgnore]
     public bool IsSplit => DownloadAssets.Count > 1

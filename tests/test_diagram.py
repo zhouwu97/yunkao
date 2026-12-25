@@ -27,8 +27,8 @@ def test_unsafe_diagrams_preserve_text(extra):
 def test_historical_iron_diagram_is_export_only():
     q = dict(QUESTION, title="画出铁碳合金相图", answer="相图如下。\n1600 ┤ L\n1495 H──J──B", diagram_svg=None)
     result = prepare_diagram(q)
-    assert "727" in result["diagram_svg"]
-    assert result["answer"] == "相图如下。"
+    for value in ("1538", "1495", "1394", "1148", "912", "727", "0.0218", "0.17", "0.77", "2.11", "4.30", "6.69"):
+        assert value in result["diagram_svg"] and value in result["answer"]
     assert "┤" in q["answer"]
     assert not prepare_diagram(dict(q, answer_source="dom"))["diagram_svg"]
     assert not prepare_diagram(dict(q, title="画出铁碳合金相图的局部放大图"))["diagram_svg"]

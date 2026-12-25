@@ -14,7 +14,7 @@
   <Color x:Key="SystemAccentColorDark3">#302643</Color>
 
   <SolidColorBrush x:Key="StatusReadyBrush" Color="#3E8E7E" />
-  <SolidColorBrush x:Key="StatusRunningBrush" Color="#62518B" />
+  <SolidColorBrush x:Key="StatusRunningBrush" Color="#8E78C4" />
   <SolidColorBrush x:Key="StatusPausedBrush" Color="#C98A1B" />
   <SolidColorBrush x:Key="StatusAiBrush" Color="#7A5AC8" />
   <SolidColorBrush x:Key="StatusSuccessBrush" Color="#2E8A57" />
@@ -30,7 +30,6 @@
   <ResourceDictionary.ThemeDictionaries>
     <!-- ==================== 浅色：暖象牙纸面 ==================== -->
     <ResourceDictionary x:Key="Light">
-      <SolidColorBrush x:Key="AddressInsetBrush" Color="#80FFFFFF" />
       <SolidColorBrush x:Key="PaperBandBrush" Color="#EDE8F2" />
       <SolidColorBrush x:Key="PaperWarmBrush" Color="#F0E3E8" />
       <SolidColorBrush x:Key="PaperLineBrush" Color="#D0C2D6" />
@@ -56,8 +55,6 @@
       <SolidColorBrush x:Key="GlassSolidBrush" Color="#FFFFFF" />
       <SolidColorBrush x:Key="GlassRimBrush" Color="#D9D2E1" />
       <SolidColorBrush x:Key="GlassSheenBrush" Color="Transparent" />
-      <SolidColorBrush x:Key="GlassInsetBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="GlassInsetStrokeBrush" Color="#D2DCE9" />
 
       <SolidColorBrush x:Key="SurfaceBrush" Color="#F8F5F8" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#F7F4F6" />
@@ -78,9 +75,28 @@
       <SolidColorBrush x:Key="ControlPressedOverlayBrush" Color="#141F1E1B" />
       <SolidColorBrush x:Key="ControlSubtleHoverBrush" Color="#0D1F1E1B" />
       <SolidColorBrush x:Key="ControlSubtlePressedBrush" Color="#161F1E1B" />
-      <SolidColorBrush x:Key="SegmentTrackBrush" Color="#E9E2EC" />
-      <SolidColorBrush x:Key="SegmentThumbBrush" Color="#FFFFFF" />
-      <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="#C9C0D2" />
+      <!-- 面板内的平面控件：不再叠玻璃 -->
+      <SolidColorBrush x:Key="TintedFillBrush" Color="#E8E0F3" />
+      <SolidColorBrush x:Key="TintedTextBrush" Color="#594882" />
+      <SolidColorBrush x:Key="FieldFillBrush" Color="#EFEAF4" />
+      <SolidColorBrush x:Key="RailGlassTintBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="RailButtonBrush" Color="#E8E0F3" />
+      <SolidColorBrush x:Key="NavPillBrush" Color="#1A4A3A78" />
+      <SolidColorBrush x:Key="TabPillBrush" Color="#1F4A3A78" />
+      <SolidColorBrush x:Key="SegmentPillBrush" Color="#E6FFFFFF" />
+      <SolidColorBrush x:Key="TabSelectedTextBrush" Color="#594882" />
+      <SolidColorBrush x:Key="TextControlBackground" Color="#EFEAF4" />
+      <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#E9E2F1" />
+      <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+      <SolidColorBrush x:Key="ComboBoxBackground" Color="#EFEAF4" />
+      <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#E9E2F1" />
+      <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#E9E2F1" />
+      <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="#EFEAF4" />
+      <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="Transparent" />
+      <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="Transparent" />
 
       <SolidColorBrush x:Key="AccentFillBrush" Color="#62518B" />
       <SolidColorBrush x:Key="AccentRimBrush" Color="Transparent" />
@@ -96,7 +112,6 @@
 
     <!-- ==================== 深色：墨紫纸面 ==================== -->
     <ResourceDictionary x:Key="Dark">
-      <SolidColorBrush x:Key="AddressInsetBrush" Color="#78353148" />
       <SolidColorBrush x:Key="PaperBandBrush" Color="#2A2639" />
       <SolidColorBrush x:Key="PaperWarmBrush" Color="#372E40" />
       <SolidColorBrush x:Key="PaperLineBrush" Color="#57485F" />
@@ -122,8 +137,6 @@
       <SolidColorBrush x:Key="GlassSolidBrush" Color="#363248" />
       <SolidColorBrush x:Key="GlassRimBrush" Color="#749F96B7" />
       <SolidColorBrush x:Key="GlassSheenBrush" Color="#0AFFFFFF" />
-      <SolidColorBrush x:Key="GlassInsetBrush" Color="#344B455D" />
-      <SolidColorBrush x:Key="GlassInsetStrokeBrush" Color="#507F7693" />
 
       <SolidColorBrush x:Key="SurfaceBrush" Color="#262332" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#33303F" />
@@ -144,11 +157,30 @@
       <SolidColorBrush x:Key="ControlPressedOverlayBrush" Color="#1F000000" />
       <SolidColorBrush x:Key="ControlSubtleHoverBrush" Color="#0FFFFFFF" />
       <SolidColorBrush x:Key="ControlSubtlePressedBrush" Color="#08FFFFFF" />
-      <SolidColorBrush x:Key="SegmentTrackBrush" Color="#393447" />
-      <SolidColorBrush x:Key="SegmentThumbBrush" Color="#594F68" />
-      <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="#45443F" />
+      <!-- 面板内的平面控件：不再叠玻璃 -->
+      <SolidColorBrush x:Key="TintedFillBrush" Color="#453C5B" />
+      <SolidColorBrush x:Key="TintedTextBrush" Color="#D7C6F4" />
+      <SolidColorBrush x:Key="FieldFillBrush" Color="#3C374A" />
+      <SolidColorBrush x:Key="RailGlassTintBrush" Color="#2E2B49" />
+      <SolidColorBrush x:Key="RailButtonBrush" Color="#26FFFFFF" />
+      <SolidColorBrush x:Key="NavPillBrush" Color="#24FFFFFF" />
+      <SolidColorBrush x:Key="TabPillBrush" Color="#24FFFFFF" />
+      <SolidColorBrush x:Key="SegmentPillBrush" Color="#BF7A64A6" />
+      <SolidColorBrush x:Key="TabSelectedTextBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="TextControlBackground" Color="#3C374A" />
+      <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#454055" />
+      <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#2E2A3B" />
+      <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+      <SolidColorBrush x:Key="ComboBoxBackground" Color="#3C374A" />
+      <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver" Color="#454055" />
+      <SolidColorBrush x:Key="ComboBoxBackgroundPressed" Color="#454055" />
+      <SolidColorBrush x:Key="ComboBoxBackgroundFocused" Color="#3C374A" />
+      <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="Transparent" />
+      <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="Transparent" />
 
-      <SolidColorBrush x:Key="AccentFillBrush" Color="#6A558F" />
+      <SolidColorBrush x:Key="AccentFillBrush" Color="#7A64A6" />
       <SolidColorBrush x:Key="AccentRimBrush" Color="Transparent" />
       <SolidColorBrush x:Key="AccentSoftBrush" Color="#3C344F" />
 
@@ -162,7 +194,6 @@
 
     <!-- ==================== 高对比度 ==================== -->
     <ResourceDictionary x:Key="HighContrast">
-      <SolidColorBrush x:Key="AddressInsetBrush" Color="{ThemeResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="PaperBandBrush" Color="Transparent" />
       <SolidColorBrush x:Key="PaperWarmBrush" Color="Transparent" />
       <SolidColorBrush x:Key="PaperLineBrush" Color="Transparent" />
@@ -186,8 +217,6 @@
       <SolidColorBrush x:Key="GlassSolidBrush" Color="{ThemeResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="GlassRimBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="GlassSheenBrush" Color="Transparent" />
-      <SolidColorBrush x:Key="GlassInsetBrush" Color="{ThemeResource SystemColorWindowColor}" />
-      <SolidColorBrush x:Key="GlassInsetStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="SurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="{ThemeResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -205,9 +234,15 @@
       <SolidColorBrush x:Key="ControlPressedOverlayBrush" Color="Transparent" />
       <SolidColorBrush x:Key="ControlSubtleHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="ControlSubtlePressedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-      <SolidColorBrush x:Key="SegmentTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
-      <SolidColorBrush x:Key="SegmentThumbBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-      <SolidColorBrush x:Key="SegmentThumbStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="TintedFillBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+      <SolidColorBrush x:Key="TintedTextBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+      <SolidColorBrush x:Key="FieldFillBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="RailGlassTintBrush" Color="{ThemeResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="RailButtonBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+      <SolidColorBrush x:Key="NavPillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="TabPillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="SegmentPillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="TabSelectedTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
       <SolidColorBrush x:Key="AccentFillBrush" Color="{ThemeResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="AccentRimBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
       <SolidColorBrush x:Key="AccentSoftBrush" Color="{ThemeResource SystemColorWindowColor}" />

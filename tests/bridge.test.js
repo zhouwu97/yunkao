@@ -86,12 +86,13 @@ test('active swiper slide takes priority over an earlier inactive question', () 
 test('chapter is resolved by active slide id, independent of the selected chapter', () => {
   const { bridge, active, context } = loadBridge('.practice_slide_content', { inactiveFirst: true });
   const query = context.document.querySelector;
-  context.document.querySelector = selector => selector === '#chapter' ? { options: [
+  context.document.querySelector = selector => selector === '#coursename' ? { textContent: ' 计算机网络 ' } : selector === '#chapter' ? { options: [
     { value: '650347', textContent: '第1章 概述', selected: true },
     { value: '650348', textContent: ' 第2章物理层 ' },
   ] } : query(selector);
   const content = { dataset: { chapterid: '650348' } };
   active.querySelector = selector => selector.includes('chapter') ? content : null;
+  assert.equal(bridge.readQuestion().course, '计算机网络');
   assert.equal(bridge.readQuestion().chapter, '第2章物理层');
   content.dataset.chapterid = '650349';
   assert.equal(bridge.readQuestion().chapter, '章节编号 650349');
@@ -231,6 +232,76 @@ test('a completed final batch and transient virtual slide redraws never trigger 
   assert.equal(bridge.readQuestion(), null);
   state.pagination = 45;
   assert.equal(turn(45), 'end');
+  assert.deepEqual(state.clicks, []);
+});
+
+test('loaded slides advance one by one with callbacks and wait at batch boundaries', () => {
+  const { bridge, state, slider, turn } = practicePage(1, 15, 147);
+  const saved = [];
+  let readyAt = 0;
+  slider.activeIndex = 0;
+  slider.slideTo = (index, speed, callbacks) => {
+    assert.equal(index, state.current);
+    assert.ok(index < state.loaded);
+    assert.equal(speed, 0);
+    assert.equal(callbacks, true);
+    slider.activeIndex = index;
+    state.current++;
+    if (state.current === state.loaded - 1) readyAt = state.now + 300;
+  };
+  for (let n = 1; n <= state.total; n++) {
+    saved.push(bridge.readQuestion().marker);
+    if (n === state.total) {
+      assert.equal(turn(n), 'end');
+      break;
+    }
+    if (n === state.loaded - 1 && state.loaded < state.total) {
+      assert.equal(turn(n), 'preloading');
+      state.now = readyAt;
+      state.loaded = Math.min(state.loaded + 15, state.total);
+    }
+    // 切换同步完成时，当前轮就能开始读下一题。
+    assert.equal(turn(n), 'moved');
+  }
+  assert.deepEqual(saved, Array.from({ length: 147 }, (_, i) => 'q-' + (i + 1)));
+  assert.deepEqual(state.clicks, []);
+  assert.equal(state.now, 9 * 300, 'only new batches required waiting');
+});
+
+test('a slide that does not move falls back to the normal button without double advancing', () => {
+  const { state, slider, turn } = practicePage(9, 15, 147);
+  slider.activeIndex = 8;
+  let attempts = 0;
+  slider.slideTo = () => { attempts++; };
+  assert.equal(turn(9), 'clicked');
+  assert.equal(turn(9), 'waiting');
+  assert.deepEqual(state.clicks, []);
+  state.now = 1600;
+  assert.equal(turn(9), 'clicked');
+  assert.equal(turn(9), 'moved');
+  slider.activeIndex = 9;
+  state.now = 2800;
+  assert.equal(turn(10), 'clicked');
+  assert.equal(attempts, 1);
+  assert.deepEqual(state.clicks, [[9, 1], [10, 1]]);
+});
+
+test('a delayed redraw, a hidden button or a transition prevents extra slide requests', () => {
+  const { state, slider, turn } = practicePage(9, 15, 147);
+  slider.activeIndex = 8;
+  slider.slideTo = () => { throw Error('already transitioned'); };
+  state.lockedUntil = 100;
+  assert.equal(turn(9), 'waiting');
+  state.now = 150;
+  slider.animating = true;
+  assert.equal(turn(9), 'waiting');
+  slider.animating = false;
+  assert.equal(turn(9), 'clicked');
+  state.current++;
+  state.pagination = 9;
+  assert.equal(turn(9), 'waiting');
+  state.pagination = 10;
+  assert.equal(turn(9), 'moved');
   assert.deepEqual(state.clicks, []);
 });
 

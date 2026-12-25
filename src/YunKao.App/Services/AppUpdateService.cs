@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using YunKao.Core.Services;
@@ -22,7 +21,7 @@ public enum UpdatePhase
 public sealed record UpdateApplyResult(bool Success, string Version, string Message);
 
 /// <summary>
-/// 应用内更新：检查（Gitee 优先、GitHub 兜底）、下载合并校验、解压验证，
+/// 应用内更新：双源检查、测速选源、并行下载与合并校验、解压验证，
 /// 最后交给独立的 apply-update.ps1 在主程序退出后替换文件并重启。
 /// 事件可能在后台线程触发，界面需自行切回 UI 线程。
 /// </summary>
@@ -31,7 +30,6 @@ public sealed class AppUpdateService : IDisposable
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(8);
     private readonly HttpClient _http;
     private readonly UpdateFeed _feed;
-    private readonly UpdateDownloader _downloader;
     private readonly UpdateCheckStateStore _store = new();
     private readonly DiagnosticLog _diagnostics;
     private readonly SemaphoreSlim _checkGate = new(1, 1);
@@ -40,12 +38,9 @@ public sealed class AppUpdateService : IDisposable
     private CancellationTokenSource? _downloadCancellation;
     private long _lastProgressTick;
 
-    public AppUpdateService(DiagnosticLog diagnostics)
-    {
-        _diagnostics = diagnostics;
-        _http = new HttpClient(new SocketsHttpHandler
+    private static HttpClient CreateClient(bool useProxy) => new(new SocketsHttpHandler
         {
-            AutomaticDecompression = DecompressionMethods.All,
+            UseProxy = useProxy,
             ConnectTimeout = TimeSpan.FromSeconds(15),
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 10,
@@ -53,8 +48,12 @@ public sealed class AppUpdateService : IDisposable
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+
+    public AppUpdateService(DiagnosticLog diagnostics)
+    {
+        _diagnostics = diagnostics;
+        _http = CreateClient(useProxy: true);
         _feed = new UpdateFeed(_http, EnvironmentUri("YUNKAO_UPDATE_GITEE_API"), EnvironmentUri("YUNKAO_UPDATE_GITHUB_API"));
-        _downloader = new UpdateDownloader(_http);
         CurrentVersion = ResolveCurrentVersion();
         UpdatesRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YunKaoDesktop", "updates");
@@ -148,7 +147,8 @@ public sealed class AppUpdateService : IDisposable
     }
 
     /// <summary>
-    /// 启动后静默检查（遵循 24 h / 6 h 节流），发现未提示过的新版本时调用 prompt 一次。
+    /// 启动后静默检查（遵循 24 h / 6 h 节流），有应当提示的新版本时调用 prompt。
+    /// 弹窗结果由 <see cref="SnoozePrompt"/> 或 <see cref="SkipVersion"/> 记录。
     /// </summary>
     public async Task RunStartupCheckAsync(bool autoCheckEnabled, Action<ReleaseInfo> prompt)
     {
@@ -162,13 +162,9 @@ public sealed class AppUpdateService : IDisposable
             if (due) await CheckAsync().ConfigureAwait(false);
 
             if (Available is not { } release) return;
-            lock (_stateGate)
-            {
-                if (!UpdateCheckStateStore.ShouldPrompt(_state, release, CurrentVersion, DateTimeOffset.UtcNow)) return;
-                _state.PromptedVersion = release.Version;
-            }
-            TrySaveState();
-            prompt(release);
+            bool shouldPrompt;
+            lock (_stateGate) shouldPrompt = UpdateCheckStateStore.ShouldPrompt(_state, release, CurrentVersion, DateTimeOffset.UtcNow);
+            if (shouldPrompt) prompt(release);
         }
         catch (Exception exception)
         {
@@ -176,11 +172,23 @@ public sealed class AppUpdateService : IDisposable
         }
     }
 
+    public void SnoozePrompt()
+    {
+        lock (_stateGate) UpdateCheckStateStore.Snooze(_state, DateTimeOffset.UtcNow);
+        TrySaveState();
+    }
+
+    public void SkipVersion(string version)
+    {
+        lock (_stateGate) _state.SkippedVersion = version;
+        TrySaveState();
+    }
+
     // ---------------- 下载 ----------------
 
-    public async Task DownloadAsync()
+    public async Task DownloadAsync(bool useProxy = true)
     {
-        if (Available is not { CanAutoUpdate: true } release || Phase is UpdatePhase.Downloading or UpdatePhase.Ready) return;
+        if (Available is not { CanAutoUpdate: true } release || Phase != UpdatePhase.Available) return;
         var cancellation = new CancellationTokenSource();
         _downloadCancellation = cancellation;
         string workDirectory = WorkDirectoryFor(release.Version);
@@ -189,15 +197,18 @@ public sealed class AppUpdateService : IDisposable
         try
         {
             var reporter = new ProgressReporter(this);
-            string zipPath = await _downloader.DownloadAsync(release, workDirectory, reporter, cancellation.Token).ConfigureAwait(false);
+            using var directClient = useProxy ? null : CreateClient(useProxy: false);
+            var downloader = new UpdateDownloader(directClient ?? _http);
+            string zipPath = await downloader.DownloadAsync(release, workDirectory, reporter, cancellation.Token).ConfigureAwait(false);
             Progress = Progress with { Stage = UpdateStage.Extracting };
             RaiseChanged();
             string staging = Path.Combine(workDirectory, "staging");
             string root = await Task.Run(() => UpdatePackage.ExtractAndLocate(zipPath, staging, release.Version), cancellation.Token)
                 .ConfigureAwait(false);
+            cancellation.Token.ThrowIfCancellationRequested();
             ReadyZipPath = zipPath;
             ReadyPackageRoot = root;
-            _diagnostics.Info($"新版本 v{release.Version} 已下载并通过 SHA256 校验（来自 {release.Source}）");
+            _diagnostics.Info($"新版本 v{release.Version} 已下载并通过 SHA256 校验（来自 {Progress.Source ?? release.Source}）");
             SetPhase(UpdatePhase.Ready);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -229,10 +240,11 @@ public sealed class AppUpdateService : IDisposable
     {
         public void Report(UpdateProgress value)
         {
+            bool stageChanged = owner.Progress?.Stage != value.Stage;
             owner.Progress = value;
             long now = Environment.TickCount64;
             // 进度事件节流到每秒约 8 次，阶段切换立即刷新。
-            if (value.Stage == UpdateStage.Downloading && now - owner._lastProgressTick < 120) return;
+            if (!stageChanged && value.Stage == UpdateStage.Downloading && now - owner._lastProgressTick < 120) return;
             owner._lastProgressTick = now;
             owner.RaiseChanged();
         }

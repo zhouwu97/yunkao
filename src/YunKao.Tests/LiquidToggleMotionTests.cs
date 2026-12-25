@@ -100,8 +100,8 @@ public sealed class LiquidToggleMotionTests
         {
             m.Advance(1d/fps);
             Assert.InRange(m.Progress,0,1);
-            Assert.InRange(30*m.ScaleX,30,58);
-            Assert.InRange(24*m.ScaleY,23,34);
+            Assert.InRange(38*m.ScaleX,38,54);
+            Assert.InRange(24*m.ScaleY,23,36);
         }
         m.Release(); Settle(m); Assert.Equal(1,m.Progress); Assert.Equal(1,m.ScaleX);
     }
@@ -110,7 +110,7 @@ public sealed class LiquidToggleMotionTests
     public void HeldLensGrowsBeyondTheRailAndReturnsToTheOrdinaryThumb()
     {
         var m=new LiquidToggleMotion(); m.SetState(false,true); m.Press(0); Settle(m);
-        Assert.Equal(52,30*m.ScaleX,6); Assert.Equal(32,24*m.ScaleY,6);
+        Assert.Equal(1.26,m.ScaleX,6); Assert.Equal(1.36,m.ScaleY,6);
         var held=(m.ScaleX,m.ScaleY); m.Release(); Assert.Equal(held,(m.ScaleX,m.ScaleY));
         Settle(m); Assert.Equal(1,m.ScaleX); Assert.Equal(1,m.ScaleY); Assert.Equal(0,m.Pressure);
     }
@@ -121,14 +121,14 @@ public sealed class LiquidToggleMotionTests
         var m=new LiquidToggleMotion(); m.SetState(false,true); m.Press(0); m.Pull(9); Settle(m);
         Assert.Equal(0,m.TrackProgress);
         m.Pull(20);
-        while(m.Position<10)
+        while(m.Position<11)
         {
             Assert.Equal(0,m.TrackProgress); m.Advance(1d/240);
         }
         Settle(m); Assert.Equal(1,m.TrackProgress);
         m.Pull(11); Settle(m); Assert.Equal(1,m.TrackProgress);
         m.Pull(0);
-        while(m.Position>=10)
+        while(m.Position>=11)
         {
             Assert.Equal(1,m.TrackProgress); m.Advance(1d/240);
         }
@@ -199,13 +199,13 @@ public sealed class LiquidToggleMotionTests
     {
         var m = new LiquidToggleMotion { Elastic = true };
         m.SetState(false, true); m.Press(0, 22); m.Pull(20, 22); Settle(m);
-        Assert.Equal(52, 30 * m.ScaleX, 6); Assert.Equal(32, 24 * m.ScaleY, 6);
+        Assert.Equal(1.26, m.ScaleX, 6); Assert.Equal(1.36, m.ScaleY, 6);
         Assert.Equal(0, m.Energy); Assert.Equal(0, m.BendX); Assert.Equal(0, m.BendY);
         Assert.True(m.Held);
     }
 
     [Fact]
-    public void ElasticReversalAndReleasePreserveThePoseAndRecoil()
+    public void ElasticReversalAndReleasePreserveThePoseAndSettleFirmly()
     {
         var m = new LiquidToggleMotion { Elastic = true };
         m.SetState(false, true); m.Press(0, 22); Settle(m);
@@ -219,9 +219,9 @@ public sealed class LiquidToggleMotionTests
         pose = (m.Position, m.ScaleX, m.ScaleY, m.BendX, m.Energy);
         m.Release();
         Assert.Equal(pose, (m.Position, m.ScaleX, m.ScaleY, m.BendX, m.Energy));
-        bool recoiled = false;
-        for (int i = 0; i < 120; i++) { m.Advance(1d / 120); recoiled |= m.BendX > .01; }
-        Assert.True(recoiled);
+        double wobble = 0;
+        for (int i = 0; i < 120; i++) { m.Advance(1d / 120); wobble = Math.Max(wobble, m.BendX); }
+        Assert.True(wobble < .2, $"The thumb must not keep wobbling after release: {wobble:F3}");
         Settle(m); Assert.Equal(0, m.Energy); Assert.Equal(1, m.ScaleX);
     }
 

@@ -3,7 +3,9 @@ namespace YunKao.Core.Presentation;
 /// <summary>Preview follows the thumb; semantic state changes once, only on release.</summary>
 public sealed class LiquidToggleMotion
 {
-    public const double Travel = 20;
+    public const double Travel = 22;
+    /// <summary>Extra width and height of the fully pressed thumb.</summary>
+    public const double PressedWidth = .26, PressedHeight = .36;
     private double _position, _velocity, _target, _press, _pressVelocity, _pressTarget, _start;
     private bool _restOn, _dragged;
     private double _color, _colorVelocity, _colorTarget;
@@ -26,10 +28,10 @@ public sealed class LiquidToggleMotion
     public double BendX => Elastic ? _bendX.Value : 0;
     public double BendY => Elastic ? _bendY.Value : 0;
     public double Energy => Math.Abs(Stretch) + Math.Sqrt(BendX * BendX + BendY * BendY) * .08;
-    public double ScaleX => Elastic ? (1 + Pressure * (22d / 30)) * (1 + Stretch)
-        : 1 + Pressure * (22d / 30) + Math.Min(Math.Abs(_velocity) / 1800, .07);
-    public double ScaleY => Elastic ? (1 + Pressure * (8d / 24)) / (1 + Stretch)
-        : 1 + Pressure * (8d / 24) - Math.Min(Math.Abs(_velocity) / 3600, .035);
+    public double ScaleX => Elastic ? (1 + Pressure * PressedWidth) * (1 + Stretch)
+        : 1 + Pressure * PressedWidth + Math.Min(Math.Abs(_velocity) / 1800, .07);
+    public double ScaleY => Elastic ? (1 + Pressure * PressedHeight) / (1 + Stretch)
+        : 1 + Pressure * PressedHeight - Math.Min(Math.Abs(_velocity) / 3600, .035);
 
     public void SetState(bool on, bool snap = false)
     {
@@ -115,19 +117,19 @@ public sealed class LiquidToggleMotion
             }
             // The guided tap has a smooth arrival; the real drag retains its
             // original inertia. Shape springs still recoil on either release.
-            double stiffness = _tapPosition ? 700 : 260;
-            double damping = _tapPosition ? 54 : Elastic ? Held ? 22 : 17 : 26;
+            double stiffness = _tapPosition ? 700 : 440;
+            double damping = _tapPosition ? 54 : Held ? 38 : 36;
             _velocity += ((_target-_position)*stiffness-_velocity*damping)*dt;
             _position += _velocity*dt;
-            _pressVelocity += ((_pressTarget-_press)*310-_pressVelocity*(_tapPosition && !_tapActive ? 24 : 18))*dt;
+            _pressVelocity += ((_pressTarget-_press)*460-_pressVelocity*36)*dt;
             _press += _pressVelocity*dt;
             // Like the moving lens, strain and lag bend have their own inertia.
             // Reversal/release changes targets without discarding their velocity.
             _strain.Target = Elastic ? Math.Min(Math.Abs(_velocity) / 2400, .04) : 0;
             _bendX.Target = Elastic ? Math.Clamp((_target - _position) * .20, -3, 3) : 0;
-            _strain.Step(dt, _tapPosition ? 300 : 230, _tapPosition ? 24 : 15);
-            _bendX.Step(dt, _tapPosition ? 300 : 190, _tapPosition ? 24 : 14);
-            _bendY.Step(dt, 190, 14);
+            _strain.Step(dt, 460, 36);
+            _bendX.Step(dt, 420, 34);
+            _bendY.Step(dt, 420, 34);
             // Color follows the visible thumb crossing the middle, including taps
             // and reversal. Merely changing the drag target must not change color.
             _colorTarget = Position >= Travel / 2 ? 1 : 0;

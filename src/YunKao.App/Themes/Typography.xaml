@@ -15,19 +15,19 @@
   <Style x:Key="PageTitleStyle" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
     <Setter Property="FontSize" Value="30" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
   </Style>
   <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
     <Setter Property="FontSize" Value="17" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
   </Style>
   <Style x:Key="CardTitleStyle" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
     <Setter Property="FontSize" Value="14" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
   </Style>
   <Style x:Key="TitleTextStyle" TargetType="TextBlock" BasedOn="{StaticResource CardTitleStyle}" />

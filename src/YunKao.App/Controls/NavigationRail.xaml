@@ -1,15 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   侧边导航：展开时为图标 + 名称的行，紧凑时显示图标和短名称。
-  选中标记随当前页面移动，并遵循减少动画设置。
+  整组导航共用一块玻璃底座，按压时底座整体微微放大；选中项平时是安静的浅色块，按住或拖动时才浮起透镜。
 -->
 <UserControl
     x:Class="YunKao.Controls.NavigationRail"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Grid x:Name="GestureSurface" Background="Transparent" ManipulationMode="None">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:YunKao.Controls">
+  <Grid x:Name="Base" RenderTransformOrigin="0.5,0.5">
+  <Grid.RenderTransform><ScaleTransform x:Name="BaseScale" /></Grid.RenderTransform>
+  <controls:LiquidGlassSurface x:Name="BaseGlass" SurfaceCorners="30" TintScale="0.81"
+                               Tint="{ThemeResource RailGlassTintBrush}" SolidBackground="{ThemeResource RailGlassTintBrush}" />
+  <Grid x:Name="GestureSurface" Background="Transparent" ManipulationMode="None" Margin="4">
     <Grid x:Name="SelectionBlob"
-          Height="44"
+          Height="49"
           VerticalAlignment="Top"
           HorizontalAlignment="Stretch"
           IsHitTestVisible="False"
@@ -19,40 +24,49 @@
       </Grid.RenderTransform>
       <Border x:Name="LensFallback" CornerRadius="22" Background="{ThemeResource SidebarItemSelectedBrush}"
               BorderThickness="1" BorderBrush="{ThemeResource GlassRimBrush}" />
-      <Grid x:Name="LensHost" Margin="-24" />
+      <Border x:Name="RestPill" CornerRadius="24.5" Background="{ThemeResource NavPillBrush}" />
     </Grid>
 
-    <StackPanel x:Name="NavigationItems" Spacing="5" SizeChanged="OnLayoutChanged">
+    <StackPanel x:Name="NavigationItems" Spacing="0" SizeChanged="OnLayoutChanged">
       <Button x:Name="WorkspaceButton" Tag="Workspace" Click="OnItemClick" AutomationProperties.Name="工作台" ToolTipService.ToolTip="工作台" Style="{StaticResource SidebarNavItemStyle}">
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="14">
           <FontIcon Glyph="&#xE774;" FontSize="15" />
           <TextBlock Text="工作台" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
       <Button x:Name="HistoryButton" Tag="History" Click="OnItemClick" AutomationProperties.Name="历史记录" ToolTipService.ToolTip="历史记录" Style="{StaticResource SidebarNavItemStyle}">
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="14">
           <FontIcon Glyph="&#xE81C;" FontSize="15" />
           <TextBlock Text="历史记录" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
       <Button x:Name="ExportButton" Tag="Export" Click="OnItemClick" AutomationProperties.Name="导出记录" ToolTipService.ToolTip="导出记录" Style="{StaticResource SidebarNavItemStyle}">
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="14">
           <FontIcon Glyph="&#xE8B7;" FontSize="15" />
           <TextBlock Text="导出记录" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
       <Button x:Name="DiagnosticsButton" Tag="Diagnostics" Click="OnItemClick" AutomationProperties.Name="诊断" ToolTipService.ToolTip="诊断" Style="{StaticResource SidebarNavItemStyle}">
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="14">
           <FontIcon Glyph="&#xE9D9;" FontSize="15" />
           <TextBlock Text="诊断" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
       <Button x:Name="SettingsButton" Tag="Settings" Click="OnItemClick" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置" Style="{StaticResource SidebarNavItemStyle}">
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="14">
           <FontIcon Glyph="&#xE713;" FontSize="15" />
           <TextBlock Text="设置" VerticalAlignment="Center" />
         </StackPanel>
       </Button>
     </StackPanel>
+
+    <!-- 透镜在文字之上：它自己绘制折射后的背景和文字。 -->
+    <Grid x:Name="LensLayer" Height="49" VerticalAlignment="Top" HorizontalAlignment="Stretch" IsHitTestVisible="False">
+      <Grid.RenderTransform>
+        <TranslateTransform x:Name="LensTransform" />
+      </Grid.RenderTransform>
+      <Grid x:Name="LensHost" Margin="-24" Opacity="0" />
+    </Grid>
+  </Grid>
   </Grid>
 </UserControl>

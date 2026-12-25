@@ -16,7 +16,11 @@ public sealed partial class DiagnosticsPage : Page
     public DiagnosticsPage()
     {
         InitializeComponent();
-        Loaded += async (_, _) => await RefreshAsync();
+        Loaded += async (_, _) =>
+        {
+            ViewModel.Attach();
+            await RefreshAsync();
+        };
         Unloaded += (_, _) => ViewModel.Detach();
     }
 
@@ -39,6 +43,7 @@ public sealed partial class DiagnosticsPage : Page
             DiagnosticsLayout.RowDefinitions.RemoveAt(2);
     }
 
+    private void OnRowChanging(ListViewBase sender, ContainerContentChangingEventArgs args) => Helpers.RecordRows.Divide(args);
     private async void OnRefreshClick(object sender, RoutedEventArgs args) => await RefreshAsync();
     private async void OnMoreClick(object sender, RoutedEventArgs args) => await ViewModel.LoadAsync(reset: false);
 

@@ -19,7 +19,7 @@ public static partial class AiAnswerFormatter
     [GeneratedRegex(@"^\s*(?:正确答案|参考答案|标准答案|答案|(?i:correct\s+answer|answer))\s*(?:应该?|是|为|is)?\s*[:：]?\s*")]
     private static partial Regex AnswerPrefix();
 
-    [GeneratedRegex(@"^(不正确|不对|错误|错|×|✗|✘|X|FALSE|F|否|NO|N|正确|对|√|✓|✔|TRUE|T|是|YES|Y)(?![A-Z])")]
+    [GeneratedRegex(@"^(不正确|不对|错误|错|×|✗|✘|X|FALSE|F|否|NO|N|正确|对|√|✓|✔|TRUE|T|是|YES|Y)$")]
     private static partial Regex JudgeWord();
 
     [GeneratedRegex(@"^\s*([A-Ha-h])\s*[.．、:：)）]\s*")]
@@ -33,12 +33,6 @@ public static partial class AiAnswerFormatter
 
     [GeneratedRegex(@"^(?:选|选择)?[A-H]+[。.]?$|^[A-H](?:[,，、;；/和与及][A-H])+$")]
     private static partial Regex LetterList();
-
-    [GeneratedRegex(@"(?:^|[\s;；,，、])([A-Ha-h])\s*[.．、:：)）]")]
-    private static partial Regex LabelledLetter();
-
-    [GeneratedRegex(@"^(?:选|选择)?\s*([A-H])(?![A-Za-z])")]
-    private static partial Regex LeadingLetter();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
@@ -60,12 +54,30 @@ public static partial class AiAnswerFormatter
         };
     }
 
+    public static bool IsValid(Question question, string answer)
+    {
+        switch (Kind(question))
+        {
+            case "judge": return answer is "对" or "错";
+            case "correction": return !Regex.IsMatch(answer, @"^(?:错[误]?|不正确|不对|×|[A-H]|FALSE|否)[。.!！]?$", RegexOptions.IgnoreCase);
+            case "choice":
+                var labels = OptionBodies(question.Options).Select(x => x.Letter).ToHashSet();
+                return answer.Length > 0 && answer.All(c => labels.Contains(c.ToString()))
+                    && (!Regex.IsMatch(question.QuestionType, "单选|单项选择") || answer.Length == 1);
+            default: return true;
+        }
+    }
+
+    /// <summary>简答、计算等需要写出过程的题。</summary>
+    internal static bool IsOpenQuestion(Question question) => Kind(question) == "open";
+
     private static string Kind(Question question)
     {
         string type = question.QuestionType ?? "";
+        if (Regex.IsMatch(type, "改错|纠错|辨析")) return "correction";
         if (type.Contains("判断", StringComparison.Ordinal)) return "judge";
         if (type.Contains("填空", StringComparison.Ordinal)) return "fill";
-        if (type.Contains('选') || (question.Options.Count > 0 && !LongTypeKeywords.Any(type.Contains))) return "choice";
+        if (type.Contains("不定项") || type.Contains('选') || (question.Options.Count >= 2 && !LongTypeKeywords.Any(type.Contains))) return "choice";
         return "open";
     }
 
@@ -93,34 +105,28 @@ public static partial class AiAnswerFormatter
         string compact = Compact(text);
         var compactBodies = bodies.Select(item => (item.Letter, Body: Compact(item.Body))).ToList();
 
-        // 依次尝试；某一步得到的字母不在选项范围内（如选项正文就是 "g"）就继续下一步
-        Func<List<string>>[] stages =
-        [
-            () => LetterList().IsMatch(compact)
-                ? compact.Where(ch => ch is >= 'A' and <= 'H').Select(ch => ch.ToString()).ToList()
-                : [],
-            () => LabelledLetter().Matches(text).Select(m => m.Groups[1].Value.ToUpperInvariant()).ToList(),
-            () => LeadingLetter().Match(text) is { Success: true } lead ? [lead.Groups[1].Value] : [],
-            () => compactBodies.Where(item => item.Body.Length > 0 && item.Body == compact).Select(item => item.Letter).ToList(),
-            () =>
-            {
-                var hits = compactBodies.Where(item => item.Body.Length >= 2 && compact.Contains(item.Body, StringComparison.Ordinal)).ToList();
-                // 一个选项文字包含另一个（had lived ⊃ lived）时只保留较长的
-                return hits
-                    .Where(hit => !hits.Any(other => other.Body != hit.Body && other.Body.Contains(hit.Body, StringComparison.Ordinal)))
-                    .Select(hit => hit.Letter)
-                    .ToList();
-            },
-        ];
-        foreach (Func<List<string>> stage in stages)
+        if (LetterList().IsMatch(compact))
         {
-            List<string> letters = stage();
-            if (letters.Count > 0 && letters.All(allowed.Contains))
-            {
-                return string.Concat(letters.Distinct().Order(StringComparer.Ordinal));
-            }
+            var letters = compact.Where(ch => ch is >= 'A' and <= 'H').Select(ch => ch.ToString()).ToList();
+            if (letters.All(allowed.Contains)) return string.Concat(letters.Distinct().Order(StringComparer.Ordinal));
         }
-        return text;
+        var exact = compactBodies.Where(item => item.Body == compact).ToArray();
+        if (exact.Length == 1) return exact[0].Letter;
+        // 仅解析独立的选项列表，不从解释中的“排除 A、B”猜答案。
+        var selected = new HashSet<string>();
+        foreach (string part in Regex.Split(text, @"[；;\n]"))
+        {
+            var label = OptionLabel().Match(part);
+            if (!label.Success) { selected.Clear(); break; }
+            string letter = label.Groups[1].Value.ToUpperInvariant();
+            string body = Compact(part[label.Length..]);
+            if (!compactBodies.Any(item => item.Letter == letter && (body == "" || body == item.Body)))
+                return text;
+            selected.Add(letter);
+        }
+        if (selected.Count > 0) return string.Concat(selected.Order(StringComparer.Ordinal));
+        var lead = Regex.Match(text, @"^(?:选择?)?([A-H])[,，]\s*因为");
+        return lead.Success && allowed.Contains(lead.Groups[1].Value) ? lead.Groups[1].Value : text;
     }
 
     private static string NormalizeJudge(string text, IReadOnlyList<string> options)
@@ -131,8 +137,7 @@ public static partial class AiAnswerFormatter
         {
             string letter = label.Groups[1].Value.ToUpperInvariant();
             (string Letter, string Body) option = OptionBodies(options).FirstOrDefault(item => item.Letter == letter);
-            if (option.Letter is null) return text;
-            compact = Compact(option.Body);
+            if (option.Letter is not null) compact = Compact(option.Body);
         }
 
         Match word = JudgeWord().Match(compact);

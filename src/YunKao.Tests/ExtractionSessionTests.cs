@@ -6,6 +6,17 @@ namespace YunKao.Tests;
 public sealed class ExtractionSessionTests
 {
     [Theory]
+    [InlineData(ExtractionSpeed.Fast, 0, 0)]
+    [InlineData(ExtractionSpeed.Standard, 0, 450)]
+    [InlineData(ExtractionSpeed.Standard, 250, 200)]
+    [InlineData(ExtractionSpeed.Standard, 800, 0)]
+    [InlineData(ExtractionSpeed.Slow, 0, 1000)]
+    [InlineData(ExtractionSpeed.Slow, 850, 150)]
+    [InlineData(ExtractionSpeed.Slow, 1200, 0)]
+    public void Speed_only_waits_for_the_remaining_reading_time(ExtractionSpeed speed, int elapsed, int delay)
+        => Assert.Equal(delay, ExtractionTiming.RemainingDelayMs(speed, elapsed));
+
+    [Theory]
     [InlineData("", false)]
     [InlineData(" ( 略 ) 。", false)]
     [InlineData("【参考答案】：略…", false)]
@@ -75,6 +86,99 @@ public sealed class ExtractionSessionTests
         Assert.False(session.TryUpdateQuestion(id, q, x => x.Answer = "迟到的答案"));
         Assert.Equal(0, session.AiPending);
         Assert.Equal("略", session.Questions[0].Answer);
+    }
+
+    [Fact]
+    public async Task Practice_end_pauses_and_next_practice_appends_to_the_same_export()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        var first = new Question { QuestionId = "a", Chapter = "第一章" };
+        session.TrySetProgress(id, 1, 1);
+        Assert.True(session.TryAddQuestion(id, first));
+        Assert.True(session.IncrementAiPending(id));
+
+        Assert.True(session.TryPauseAtPracticeEnd());
+        Assert.True(session.IsPausedAtPracticeEnd);
+        Assert.Equal("Paused", session.Snapshot().Status);
+        Assert.Null(session.EndedAt);
+        Assert.True(session.TryUpdateQuestion(id, first, q => q.Answer = "A"));
+        Assert.True(session.CompleteAiTask(id, true));
+        Assert.Equal(ExtractionStatus.Paused, session.Status);
+        var partial = await session.GetExportQuestionsAsync(id, Task.CompletedTask, CancellationToken.None);
+        Assert.Equal("A", Assert.Single(partial).Answer);
+
+        Assert.True(session.Resume());
+        Assert.False(session.IsPausedAtPracticeEnd);
+        Assert.Equal(id, session.SessionId);
+        session.TrySetProgress(id, 0, 0);
+        Assert.False(session.TryPauseAtPracticeEnd());
+        session.TrySetProgress(id, 1, 2);
+        Assert.False(session.TryAddQuestion(id, first));
+        Assert.False(session.TryPauseAtPracticeEnd());
+        session.TrySetProgress(id, 2, 2);
+        Assert.True(session.TryAddQuestion(id, new Question { QuestionId = "b", Chapter = "第二章" }));
+        Assert.True(session.TryPauseAtPracticeEnd());
+        var combined = await session.GetExportQuestionsAsync(id, Task.CompletedTask, CancellationToken.None);
+        Assert.Equal(["第一章", "第二章"], combined.Select(q => q.Chapter));
+        Assert.Equal(1, session.DuplicateCount);
+    }
+
+    [Fact]
+    public void Browser_end_without_a_total_waits_for_user_to_finish_even_with_ai_pending()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        session.TryAddQuestion(id, new Question { Title = "末题" });
+        session.IncrementAiPending(id);
+        Assert.True(session.TryPauseAtPracticeEnd(browserReportedEnd: true));
+        Assert.Equal(ExtractionStatus.Paused, session.Status);
+        Assert.True(session.IsPausedAtPracticeEnd);
+        Assert.True(session.Complete());
+        Assert.Equal(ExtractionStatus.Completing, session.Status);
+        Assert.False(session.IsPausedAtPracticeEnd);
+        Assert.True(session.CompleteAiTask(id, true));
+        Assert.Equal(ExtractionStatus.Completed, session.Status);
+        Assert.NotNull(session.EndedAt);
+    }
+
+    [Fact]
+    public void Reading_a_saved_question_again_corrects_its_platform_answer()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        session.TryAddQuestion(id, new Question { QuestionId = "1", QuestionType = "判断改错", Title = "命题", Answer = "对" });
+        session.TryAddQuestion(id, new Question { QuestionId = "2", QuestionType = "名词解释", Title = "相" });
+        session.TryUpdateQuestion(id, new Question { QuestionId = "2" }, q => q.ApplyAiResult(new AiResult { Answer = "推测", Analysis = "推测" }));
+
+        Assert.False(session.TryAddQuestion(id, new Question { QuestionId = "1", Title = "命题", Answer = "不对。应为乙" }));
+        Assert.False(session.TryAddQuestion(id, new Question { QuestionId = "2", Title = "相" }));
+        Assert.Equal(["不对。应为乙", "推测"], session.Questions.Select(q => q.Answer));
+        Assert.Equal(1, session.RefreshedCount);
+
+        Assert.False(session.TryAddQuestion(id, new Question { QuestionId = "2", Title = "相", Answer = "平台答案" }));
+        Assert.Equal("dom", session.Questions[1].AnswerSource);
+        Assert.Equal(0, session.AiProgress.Filled);
+    }
+
+    [Fact]
+    public void Repeated_question_reuses_the_platform_answer_across_practices()
+    {
+        var session = new ExtractionSession();
+        Guid id = session.Start();
+        Question Make(string key, string course, string answer = "", string title = "固溶强化") => new()
+            { QuestionId = key, Course = course, QuestionType = "名词解释", Title = title, Answer = answer };
+        var target = Make("3", "材科基A_正考练习2");
+        session.TryAddQuestion(id, Make("1", "材科基A_正考练习1", "平台答案"));
+        session.TryAddQuestion(id, Make("2", "通信原理_正考练习1", "其他课程"));
+        session.TryAddQuestion(id, target);
+        session.TryAddQuestion(id, Make("4", "材科基A_正考练习2", title: "回复"));
+
+        Assert.True(session.TryReuseAnswer(id, target));
+        Assert.Equal("平台答案", session.Questions[2].Answer);
+        Assert.Equal("dom", session.Questions[2].AnswerSource);
+        Assert.False(session.TryReuseAnswer(id, session.Questions[3]));
+        Assert.Equal(1, session.AiProgress.Missing);
     }
 
     [Fact]

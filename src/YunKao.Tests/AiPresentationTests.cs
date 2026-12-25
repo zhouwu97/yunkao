@@ -9,6 +9,63 @@ public sealed class AiPresentationTests
     private readonly AppSettings _settings = new() { AiEnabled = true, AiKeySaved = true };
     private readonly ExtractionSession _session = new();
     private AiPresentation Display => AiPresentation.From(_settings, _session.AiProgress);
+    private AiBackfillPresentation Backfill => AiBackfillPresentation.From(_session.AiProgress, _session.Status, false);
+
+    [Fact]
+    public async Task Manual_backfill_retries_only_missing_answers_and_returns_to_the_end_of_practice()
+    {
+        _settings.AiEnabled = false;
+        var id = _session.Start();
+        _session.TryAddQuestion(id, new Question { QuestionId = "1", Answer = "原答案" });
+        _session.TryAddQuestion(id, new Question { QuestionId = "2", Answer = "略" });
+        _session.TryAddQuestion(id, new Question { QuestionId = "3" });
+        _session.TryAddQuestion(id, new Question { QuestionId = "4", QuestionType = "单选题", Options = ["A. 甲"] });
+        Assert.False(Backfill.Enabled);
+        _session.TryPauseAtPracticeEnd(browserReportedEnd: true);
+        Assert.True(Backfill.Enabled);
+        Assert.Contains("2 题", Backfill.Label);
+        Assert.Contains("1 题选项不完整", Backfill.Hint);
+        Assert.False(AiBackfillPresentation.From(_session.AiProgress, _session.Status, busy: true).Enabled);
+        Assert.Empty(_session.BeginAiBackfill(id, confirmedCount: 3));
+        var pending = _session.BeginAiBackfill(id, confirmedCount: 2);
+        Assert.Equal(["2", "3"], pending.Select(q => q.QuestionId));
+        Assert.False(Backfill.Enabled);
+        _session.TryUpdateQuestion(id, pending[0], q => q.ApplyAiResult(new AiResult { Answer = "补答" }));
+        _session.CompleteAiTask(id, true);
+        Assert.Contains("剩 1 题", Backfill.Label);
+        var reason = AiBackfillPresentation.FailureMessage(new AiHttpException(429, "private details"));
+        _session.CompleteAiTask(id, false, reason);
+        Assert.True(_session.IsPausedAtPracticeEnd);
+        Assert.Contains("重试补答 · 1 题", Backfill.Label);
+        Assert.Contains("请求受限", Backfill.Hint);
+        Assert.DoesNotContain("private details", Backfill.Hint);
+
+        var retry = Assert.Single(_session.BeginAiBackfill(id, confirmedCount: 1));
+        Assert.Equal("3", retry.QuestionId);
+        Assert.DoesNotContain("请求受限", Backfill.Hint);
+        var completion = new TaskCompletionSource();
+        var export = _session.GetExportQuestionsAsync(id, completion.Task, CancellationToken.None);
+        Assert.False(export.IsCompleted);
+        _session.TryUpdateQuestion(id, retry, q => q.ApplyAiResult(new AiResult { Answer = "重试成功" }));
+        _session.CompleteAiTask(id, true);
+        completion.SetResult();
+        Assert.Equal(["原答案", "补答", "重试成功", ""], (await export).Select(q => q.Answer));
+        Assert.True(_session.IsPausedAtPracticeEnd);
+        Assert.False(Backfill.ShowButton);
+        Assert.Contains("重新提取", Backfill.Hint);
+    }
+
+    [Theory]
+    [InlineData(401, "API Key")]
+    [InlineData(403, "模型权限")]
+    [InlineData(404, "模型名")]
+    [InlineData(502, "HTTP 502")]
+    public void Errors_show_a_safe_action_in_the_export_area(int status, string expected)
+    {
+        var message = AiBackfillPresentation.FailureMessage(new AiHttpException(status, "private details"));
+        Assert.Contains(expected, message);
+        Assert.DoesNotContain("private details", message);
+    }
 
     [Fact]
     public void Switch_is_visible_even_when_no_request_was_needed()

@@ -10,7 +10,9 @@ using Windows.UI.ViewManagement;
 using WinRT.Interop;
 using YunKao.Controls;
 using YunKao.Core.Models;
+using YunKao.Core.Presentation;
 using YunKao.Core.Services;
+using YunKao.Core.Updates;
 using YunKao.Services;
 using YunKao.ViewModels;
 using YunKao.Views;
@@ -61,6 +63,7 @@ public sealed partial class MainWindow : Window
         Browser.ConnectGlass(_paperScene);
         Browser.ErrorVisibilityChanged += (_, _) => ArrangeIllustration();
         ButtonMotion.Attach(RootSurface);
+        SidebarScroller.SizeChanged += (_, args) => NavigationRail.SetDense(args.NewSize.Height < 720);
         SidebarScroller.ViewChanged += (_, _) => { NavigationRail.RefreshLens(); SizeRailPortrait(); };
         GlassSettings.Changed += OnGlassSettingsChanged;
         Closed += (_, _) =>
@@ -132,6 +135,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    public void ShowAiSettings()
+    {
+        ShowPage(NavigationTarget.Settings);
+        if (RootFrame.Content is SettingsPage page) page.JumpToAi();
+    }
+
     public void ShowSettingsUpdates()
     {
         ShowPage(NavigationTarget.Settings);
@@ -160,17 +169,51 @@ public sealed partial class MainWindow : Window
         }
 
         AppSettings settings = App.Services.Settings.Load();
-        _ = App.Services.Updates.RunStartupCheckAsync(settings.AutoCheckUpdates, release =>
-        {
-            App.Services.Notifications.Show(new WorkspaceBannerInfo(
-                $"发现新版本 v{release.Version}（来自 {release.Source}）",
-                "可在设置页查看更新说明并一键下载安装。",
-                InfoBarSeverity.Informational,
-                "前往更新",
-                ShowSettingsUpdates,
-                ReturnToWorkspace: false));
-        });
+        _ = App.Services.Updates.RunStartupCheckAsync(settings.AutoCheckUpdates,
+            release => DispatcherQueue.TryEnqueue(() => _ = ShowUpdateDialogAsync(release)));
     }
+
+    /// <summary>等提取、补答、导出和其他弹窗都结束后，再弹出更新说明。</summary>
+    private async Task ShowUpdateDialogAsync(ReleaseInfo release)
+    {
+        AppUpdateService updates = App.Services.Updates;
+        try
+        {
+            while (!CanShowUpdateDialog()) await Task.Delay(TimeSpan.FromSeconds(2));
+            // 等待期间用户可能已经在设置页开始更新。
+            if (updates.Phase != UpdatePhase.Available || updates.Available?.Version != release.Version) return;
+
+            var dialog = new UpdateDialog(release, updates.CurrentVersion)
+            {
+                XamlRoot = RootSurface.XamlRoot,
+                RequestedTheme = RootSurface.ActualTheme,
+            };
+            ContentDialogResult choice = await dialog.ShowAsync();
+            if (choice == ContentDialogResult.Secondary)
+            {
+                updates.SkipVersion(release.Version);
+                return;
+            }
+            updates.SnoozePrompt();
+            if (choice != ContentDialogResult.Primary) return;
+
+            ShowSettingsUpdates();
+            if (release.CanAutoUpdate) await updates.DownloadAsync();
+            else if (!FileActions.TryOpen(release.ReleasePageUrl, out string error))
+                App.Services.Notifications.Show("打开发布页失败", error);
+        }
+        catch (Exception exception)
+        {
+            App.Services.Diagnostics.Error("显示更新弹窗失败", exception);
+        }
+    }
+
+    private bool CanShowUpdateDialog()
+        => RootSurface.XamlRoot is { } root
+            && App.Services.Task.StatusKind is not (TaskStatusKind.Running or TaskStatusKind.Completing)
+            && !App.Services.Task.IsExporting
+            && !App.Services.Exports.IsExporting
+            && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count == 0;
 
     private void OnRootFrameNavigated(object sender, Microsoft.UI.Xaml.Navigation.NavigationEventArgs args)
     {
@@ -232,7 +275,7 @@ public sealed partial class MainWindow : Window
         _sidebarApplied = true;
         _compact = compact;
         SidebarColumn.Width = new GridLength(compact ? CompactSidebarWidth : ExpandedSidebarWidth);
-        Sidebar.Padding = compact ? new Thickness(7, 12, 7, 12) : new Thickness(14, 14, 14, 12);
+        Sidebar.Padding = compact ? new Thickness(7, 12, 7, 12) : new Thickness(14, 16, 14, 12);
         BrandText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         TaskCard.SetCompact(compact);
         NavigationRail.SetCompact(compact);
@@ -316,6 +359,8 @@ public sealed partial class MainWindow : Window
         // navigation and task controls instead of sending it to the far corner of a wide window.
         if (RailPortraitArt is null || RailPortrait is null) return;
         double overlap = _compact ? 12 : 64;
+        // 任务卡展开后只剩一条缝时不画，避免露出半截头顶。
+        RailPortraitArt.Opacity = RailPortrait.ActualHeight < (_compact ? 40 : 72) ? 0 : 1;
         RailPortraitCanvas.Width = Math.Min(_compact ? 62 : 210, Math.Max(1, (RailPortrait.ActualHeight + overlap) / 1.5));
         Canvas.SetTop(RailPortraitArt, overlap - RailPortraitCanvas.Width * 1.5);
         // The half-length source ends behind the task card. Keep its pale clothes out of

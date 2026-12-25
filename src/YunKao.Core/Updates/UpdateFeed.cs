@@ -12,8 +12,7 @@ public sealed record UpdateCheckResult(ReleaseInfo? Latest, bool IsNewer, string
 }
 
 /// <summary>
-/// 先查国内访问更稳的 Gitee，失败或没有新版本再查 GitHub。
-/// 两边都可用时取版本更高的那个；版本相同优先 Gitee（下载更快）。
+/// 并行查询两站，优先取最新正式版。同版本保留两个下载源，下载时再测速。
 /// </summary>
 public sealed class UpdateFeed
 {
@@ -38,59 +37,47 @@ public sealed class UpdateFeed
     public TimeSpan GiteeTimeout { get; init; } = TimeSpan.FromSeconds(20);
     public TimeSpan GitHubTimeout { get; init; } = TimeSpan.FromSeconds(20);
 
-    /// <summary>Gitee 已确认无新版本时，GitHub 只作补充检查，用更短的超时避免手动检查久等。</summary>
-    public TimeSpan GitHubConfirmTimeout { get; init; } = TimeSpan.FromSeconds(8);
+    /// <summary>一站已返回正式版时，限制等待另一站的时间。</summary>
+    public TimeSpan ConfirmTimeout { get; init; } = TimeSpan.FromSeconds(4);
 
     public async Task<UpdateCheckResult> CheckAsync(string currentVersion, CancellationToken cancellationToken = default)
     {
-        ReleaseInfo? gitee = null;
-        string? giteeError = null;
-        try
-        {
-            string? json = await GetListAsync(_giteeApi, "application/json", GiteeTimeout, cancellationToken).ConfigureAwait(false);
-            gitee = json is null ? null : ReleaseParser.ParseGitee(json, _giteeRepository);
-            if (gitee is null) giteeError = "没有找到正式版 Release";
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            giteeError = Describe(exception);
-        }
+        using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var gitee = QueryAsync(_giteeApi, "application/json", GiteeTimeout,
+            json => ReleaseParser.ParseGitee(json, _giteeRepository), pending.Token);
+        var github = QueryAsync(_githubApi, "application/vnd.github+json", GitHubTimeout,
+            json => ReleaseParser.ParseGitHub(json), pending.Token);
 
-        if (gitee is not null && VersionComparer.IsNewer(gitee.Version, currentVersion) && gitee.CanAutoUpdate)
-        {
-            return new UpdateCheckResult(gitee, true, null, null);
-        }
+        var first = await Task.WhenAny(gitee, github).ConfigureAwait(false);
+        if ((await first.ConfigureAwait(false)).Release is not null) pending.CancelAfter(ConfirmTimeout);
+        var (cn, cnError) = await gitee.ConfigureAwait(false);
+        var (gh, ghError) = await github.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        ReleaseInfo? github = null;
-        string? githubError = null;
-        try
-        {
-            TimeSpan timeout = gitee is null ? GitHubTimeout : GitHubConfirmTimeout;
-            string? json = await GetListAsync(_githubApi, "application/vnd.github+json", timeout, cancellationToken).ConfigureAwait(false);
-            github = json is null ? null : ReleaseParser.ParseGitHub(json);
-            if (github is null) githubError = "没有找到正式版 Release";
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
-            githubError = Describe(exception);
-        }
-
-        ReleaseInfo? best = Choose(gitee, github);
-        bool newer = best is not null && VersionComparer.IsNewer(best.Version, currentVersion);
-        return new UpdateCheckResult(best, newer,
-            gitee is null ? giteeError : null,
-            github is null ? githubError : null);
+        ReleaseInfo? best = Choose(cn, gh);
+        return new UpdateCheckResult(best, best is not null && VersionComparer.IsNewer(best.Version, currentVersion),
+            cnError, ghError);
     }
 
-    /// <summary>版本更高者优先；同版本时能自动更新的优先，再优先 Gitee。</summary>
+    private async Task<(ReleaseInfo? Release, string? Error)> QueryAsync(Uri uri, string accept, TimeSpan timeout,
+        Func<string, ReleaseInfo?> parse, CancellationToken token)
+    {
+        try
+        {
+            string? json = await GetListAsync(uri, accept, timeout, token).ConfigureAwait(false);
+            ReleaseInfo? release = json is null ? null : parse(json);
+            return (release, release is null ? "没有找到正式版 Release" : null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (null, "等待响应超时");
+        }
+        catch (Exception exception)
+        {
+            return (null, Describe(exception));
+        }
+    }
+
     private static ReleaseInfo? Choose(ReleaseInfo? gitee, ReleaseInfo? github)
     {
         if (gitee is null) return github;
@@ -98,7 +85,8 @@ public sealed class UpdateFeed
         int compare = VersionComparer.Compare(gitee.Version, github.Version);
         if (compare != 0) return compare > 0 ? gitee : github;
         if (gitee.CanAutoUpdate != github.CanAutoUpdate) return gitee.CanAutoUpdate ? gitee : github;
-        return gitee;
+        var candidate = gitee with { Mirror = github };
+        return candidate.HasMirror ? candidate : gitee;
     }
 
     private async Task<string?> GetListAsync(Uri uri, string accept, TimeSpan timeout, CancellationToken cancellationToken)

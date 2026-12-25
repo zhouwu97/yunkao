@@ -69,16 +69,16 @@ public static class AppearancePolicy
     }
 
     /// <summary>
-    /// 玻璃着色层的不透明度。透明强度越高，桌面与环境光透出越多；纯色材质始终完全不透明。
+    /// 玻璃着色层的不透明度。背景线条不能干扰面板文字，深色底对比更高，着色略薄；纯色材质始终完全不透明。
     /// </summary>
-    public static double GetGlassTintOpacity(string? material, string? clarity)
+    public static double GetGlassTintOpacity(string? material, string? clarity, bool dark = false)
     {
         if (ResolveMaterial(material) == AppearanceMaterial.Solid) return 1.0;
         return ResolveClarity(clarity) switch
         {
-            AppearanceClarity.Clear => 0.10,
-            AppearanceClarity.Transparent => 0.02,
-            _ => 0.06,
+            AppearanceClarity.Clear => dark ? 0.68 : 0.76,
+            AppearanceClarity.Transparent => dark ? 0.36 : 0.42,
+            _ => dark ? 0.52 : 0.60,
         };
     }
 

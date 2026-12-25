@@ -19,6 +19,8 @@ public interface ITaskActions
     void Export(string format);
     void ExportDefault();
     void SetPracticeMode(bool enabled);
+    void SetExtractionSpeed(ExtractionSpeed speed);
+    void SetAiEnabled(bool enabled);
 }
 
 public sealed record ActivityEntry(string Time, string Message, bool IsWarning);
@@ -41,6 +43,7 @@ public sealed class TaskViewModel : ObservableObject
     private int _waitingAnswerCount;
     private string _exportStateText = "待机";
     private bool _practiceMode;
+    private ExtractionSpeed _speed;
     private int? _interruptedCount;
     private AppSettings _settings = new();
     private AiPresentation _ai = new("读取中", "");
@@ -53,7 +56,7 @@ public sealed class TaskViewModel : ObservableObject
         CancelExportWaitCommand = new RelayCommand(() => _actions?.CancelExportWait());
         ClearCommand = new RelayCommand(() => _actions?.Clear(), () => !_isStarting && _presentation.CanClear);
         RestartCommand = new RelayCommand(() => _actions?.Restart(), () => !_isStarting && _presentation.CanRestart);
-        RestoreCommand = new RelayCommand(() => _actions?.RestoreInterrupted(), () => !_isStarting && _interruptedCount is > 0);
+        RestoreCommand = new RelayCommand(() => _actions?.RestoreInterrupted(), () => !_isStarting && HasInterrupted);
         ExportCommand = new RelayCommand(
             parameter => _actions?.Export(parameter?.ToString() ?? "pdf"),
             _ => CanExport);
@@ -77,7 +80,7 @@ public sealed class TaskViewModel : ObservableObject
     public string StepText => _presentation.StepText;
     public string HintText => WaitingForAnswers
         ? $"正在等待 AI 补答 {_waitingAnswerCount} 题，完成后自动导出"
-        : AiPending > 0
+        : AiPending > 0 && !_snapshot.IsPausedAtPracticeEnd
         ? $"AI 还需处理 {AiPending} 题。现在导出答案版会等补答完成"
         : _presentation.HintText;
     public string ActionLabel
@@ -92,9 +95,27 @@ public sealed class TaskViewModel : ObservableObject
     public bool ShowPrimaryAction => _isStarting || _presentation.IsActionEnabled;
     public TaskActionTone Tone => _presentation.Tone;
     public bool ShowStop => _presentation.ShowStop;
+    public int SpeedIndex
+    {
+        get => (int)_speed;
+        set
+        {
+            var speed = (ExtractionSpeed)value;
+            if (_speed != speed && Enum.IsDefined(speed)) _actions?.SetExtractionSpeed(speed);
+        }
+    }
+
+    public void ApplySpeed(ExtractionSpeed speed) => Post(() =>
+    {
+        _speed = speed;
+        OnPropertyChanged(nameof(SpeedIndex));
+    });
+    public string StopLabel => _presentation.StopLabel;
     public bool CanClear => _presentation.CanClear;
     public bool CanRestart => _presentation.CanRestart;
     public TaskStatusKind StatusKind => _presentation.StatusKind;
+    /// <summary>等待登录或进入练习页时，速度与补答设置还用不上。</summary>
+    public bool ShowTaskOptions => StatusKind != TaskStatusKind.Waiting;
     public string StatusLabel => _presentation.StatusLabel;
 
     // ---- 进度 ----
@@ -128,12 +149,26 @@ public sealed class TaskViewModel : ObservableObject
     }
 
     // ---- 中断恢复 ----
-    public bool HasInterrupted => _interruptedCount is > 0;
+    public bool HasInterrupted => _interruptedCount is > 0 && !HasQuestions && _snapshot.Status == ExtractionStatus.Idle;
     public string RestoreLabel => _interruptedCount is > 0 ? $"恢复上次任务（{_interruptedCount} 题）" : "恢复上次任务";
 
     // ---- AI ----
+    public bool AiEnabled
+    {
+        get => _settings.AiEnabled;
+        set
+        {
+            if (value != _settings.AiEnabled) _actions?.SetAiEnabled(value);
+        }
+    }
+    public bool AiNeedsSetup => AiEnabled && (!_settings.AiKeySaved || string.IsNullOrWhiteSpace(_settings.AiModel)
+        || string.IsNullOrWhiteSpace(_settings.AiBaseUrl));
     public string AiStatus => _ai.Status;
     public string AiDetail => _ai.Detail;
+    public AiBackfillPresentation Backfill => AiBackfillPresentation.From(
+        _aiProgress, _snapshot.Status, _isStarting || _isExporting || WaitingForAnswers);
+    public bool CanRedoAnswers => AiBackfillPresentation.CanRedo(
+        _aiProgress, _snapshot.Status, _isStarting || _isExporting || WaitingForAnswers);
 
     public void Attach(ITaskActions actions)
     {
@@ -151,6 +186,7 @@ public sealed class TaskViewModel : ObservableObject
     {
         bool savedChanged = snapshot.SavedCount != _snapshot.SavedCount;
         _snapshot = snapshot;
+        OnPropertyChanged(nameof(HasInterrupted));
         _presentation = TaskPresentation.From(snapshot);
         OnPropertyChanged(nameof(Glyph));
         OnPropertyChanged(nameof(StateText));
@@ -160,9 +196,11 @@ public sealed class TaskViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPrimaryAction));
         OnPropertyChanged(nameof(Tone));
         OnPropertyChanged(nameof(ShowStop));
+        OnPropertyChanged(nameof(StopLabel));
         OnPropertyChanged(nameof(CanClear));
         OnPropertyChanged(nameof(CanRestart));
         OnPropertyChanged(nameof(StatusKind));
+        OnPropertyChanged(nameof(ShowTaskOptions));
         OnPropertyChanged(nameof(StatusLabel));
         if (savedChanged)
         {
@@ -190,6 +228,8 @@ public sealed class TaskViewModel : ObservableObject
         _total = total;
         _aiProgress = progress;
         RefreshAiStatus();
+        OnPropertyChanged(nameof(Backfill));
+        OnPropertyChanged(nameof(CanRedoAnswers));
         OnPropertyChanged(nameof(Current));
         OnPropertyChanged(nameof(Total));
         OnPropertyChanged(nameof(HasProgress));
@@ -242,8 +282,12 @@ public sealed class TaskViewModel : ObservableObject
     public void ApplyAiSettings(AppSettings settings) => Post(() =>
     {
         _settings = settings;
+        RefreshAiToggle();
+        OnPropertyChanged(nameof(AiNeedsSetup));
         RefreshAiStatus();
     });
+
+    public void RefreshAiToggle() => Post(() => OnPropertyChanged(nameof(AiEnabled)));
 
     private void RefreshAiStatus()
     {
@@ -290,6 +334,8 @@ public sealed class TaskViewModel : ObservableObject
 
     private void RefreshCommands()
     {
+        OnPropertyChanged(nameof(Backfill));
+        OnPropertyChanged(nameof(CanRedoAnswers));
         PrimaryCommand.NotifyCanExecuteChanged();
         StopCommand.NotifyCanExecuteChanged();
         ClearCommand.NotifyCanExecuteChanged();

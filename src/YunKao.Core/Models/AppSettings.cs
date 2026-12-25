@@ -2,6 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace YunKao.Core.Models;
 
+public enum ExtractionSpeed
+{
+    Fast = 0,
+    Standard = 1,
+    Slow = 2,
+}
+
 public sealed class AppSettings
 {
     [JsonPropertyName("schema_version")]
@@ -28,6 +35,9 @@ public sealed class AppSettings
     [JsonPropertyName("export_without_answers")]
     public bool ExportWithoutAnswers { get; set; }
 
+    [JsonPropertyName("extraction_speed")]
+    public ExtractionSpeed ExtractionSpeed { get; set; } = ExtractionSpeed.Fast;
+
     [JsonPropertyName("ai_enabled")]
     public bool AiEnabled { get; set; }
 
@@ -42,6 +52,13 @@ public sealed class AppSettings
 
     [JsonPropertyName("ai_supports_images")]
     public bool AiSupportsImages { get; set; } = true;
+
+    [JsonPropertyName("ai_concurrency")]
+    public int AiConcurrency { get; set; } = 3;
+
+    /// <summary>补答时查阅资料：off 不查，materials 教材课件，web 教材课件和网页。</summary>
+    [JsonPropertyName("ai_research")]
+    public string AiResearch { get; set; } = "materials";
 
     [JsonIgnore]
     public bool AiKeySaved { get; set; }

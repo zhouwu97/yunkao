@@ -105,13 +105,15 @@ class WorkerProtocolTests(unittest.TestCase):
                         "params": {
                             "format": "md",
                             "filePath": str(output_path),
-                            "questions": [parsed["result"]],
+                            "questions": [parsed["result"], parsed["result"]],
                             "includeAnswers": True,
                         },
                     },
                 )
                 exported = self._read_until(process, "export")
                 self.assertTrue(exported["ok"])
+                self.assertEqual(exported["result"]["count"], 1)
+                self.assertEqual(exported["result"]["missing"], 0)
                 self.assertTrue(output_path.exists())
                 self.assertIn("Content-Length", output_path.read_text(encoding="utf-8"))
 

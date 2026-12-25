@@ -50,17 +50,49 @@ public sealed class Question
     [JsonPropertyName("chapter")]
     public string Chapter { get; set; } = "";
 
+    /// <summary>AI 作答的资料依据。null 表示没有查资料，或答案来自平台。</summary>
+    [JsonPropertyName("evidence")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AnswerEvidence? Evidence { get; set; }
+
+    /// <summary>重新作答前的 AI 答案，供用户比较。</summary>
+    [JsonPropertyName("previous_answer")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousAnswer { get; set; }
+
+    [JsonIgnore]
+    public string BankContext { get; set; } = "";
+
+    [JsonIgnore]
+    public ResearchContext? Research { get; set; }
+
+    /// <summary>模型因题目表述不严谨而留空后，允许它按教材通行理解补充假设再答一次。</summary>
+    [JsonIgnore]
+    public bool AllowAssumption { get; set; }
+
     [JsonIgnore]
     public bool HasAnswer => !AnswerPolicy.IsPlaceholder(Answer);
 
     [JsonIgnore]
-    public bool MissingChoiceOptions => Options.Count < 2 &&
+    public bool MissingChoiceOptions => Options.Count < 2 && !Regex.IsMatch(QuestionType ?? "", "改错|纠错|辨析") &&
         Regex.IsMatch(QuestionType ?? "", "单选|多选|选择|不定项");
 
-    public void ApplyAiResult(AiResult result)
+    /// <summary>可以重新作答的题。平台答案不在此列。</summary>
+    [JsonIgnore]
+    public bool CanRedoAnswer => HasAnswer && AnswerSource == "ai" && !MissingChoiceOptions;
+
+    /// <param name="replaceAi">重新作答时替换旧的 AI 答案。平台答案在任何情况下都不会被覆盖。</param>
+    public void ApplyAiResult(AiResult result, bool replaceAi = false)
     {
-        if (HasAnswer || AnswerPolicy.IsPlaceholder(result.Answer)) return;
+        if (AnswerPolicy.IsPlaceholder(result.Answer)) return;
+        if (HasAnswer)
+        {
+            if (!replaceAi || AnswerSource != "ai") return;
+            PreviousAnswer = Answer == result.Answer ? null : Answer;
+            if (AnalysisSource == "ai") Analysis = "";
+        }
         Answer = result.Answer;
+        Evidence = result.Evidence;
         DiagramSvg = result.DiagramSvg;
         AnswerSource = "ai";
         AnswerConfidence = result.Confidence;
@@ -89,6 +121,8 @@ public sealed class Question
             AnswerConfidence = AnswerConfidence,
             Course = Course,
             Chapter = Chapter,
+            Evidence = Evidence,
+            PreviousAnswer = PreviousAnswer,
         };
     }
 }
@@ -136,10 +170,28 @@ public static class QuestionKeyBuilder
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    private static string Normalize(string? value)
+    /// <summary>
+    /// 题目内容相同则相同，不看题号和章节。选项顺序也必须一致，答案字母才能直接沿用。
+    /// 保留大小写和图片原文：N 与 n、MPa 与 mPa、不同的图都是不同的题。
+    /// </summary>
+    public static string BuildContent(Question question)
     {
-        return string.Join(" ", (value ?? "").Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-            .Trim()
-            .ToUpperInvariant();
+        string title = CollapseSpaces(question.Title);
+        if (title.Length == 0 || title == "未知题目") return "";
+        return string.Join("\n", new[] { CourseName(question.Course), CollapseSpaces(question.QuestionType), title }
+            .Concat(question.Options.Select(CollapseSpaces)));
     }
+
+    /// <summary>平台把练习名当作课程名。去掉“_正考练习2”这类后缀，与 answer_format.course_name 一致。</summary>
+    public static string CourseName(string? course)
+    {
+        string text = Regex.Replace(course ?? "", @"\s+", "");
+        string name = Regex.Replace(text, @"[_\-—]+[^_\-—]*(?:练习|测试|测验|作业|试卷|模拟|自测|考试)[^_\-—]*$", "");
+        return name.Length == 0 ? text : name;
+    }
+
+    private static string Normalize(string? value) => CollapseSpaces(value).ToUpperInvariant();
+
+    internal static string CollapseSpaces(string? value)
+        => string.Join(" ", (value ?? "").Normalize().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

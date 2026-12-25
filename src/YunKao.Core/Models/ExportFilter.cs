@@ -3,6 +3,8 @@ namespace YunKao.Core.Models;
 // 任务按提取顺序追加题目。打开筛选框时固定范围，重新导出时仍可读取后来补全的答案。
 public sealed record ExportFilter(int SourceCount, string[] Chapters, string[] QuestionTypes)
 {
+    public int? SelectedCount { get; init; }
+
     public static string ChapterOf(Question question) => question.Chapter?.Trim() ?? "";
     public static string TypeOf(Question question) => question.QuestionType?.Trim() ?? "";
 

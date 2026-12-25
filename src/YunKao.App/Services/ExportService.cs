@@ -13,7 +13,7 @@ public sealed record ExportRequest(
 
 public sealed record ExportProgress(int Current, int Total, string Message);
 
-public sealed record ExportResult(string Format, string FilePath, int QuestionCount);
+public sealed record ExportResult(string Format, string FilePath, int QuestionCount, int? MissingCount);
 
 /// <summary>
 /// 导出边界：统一格式校验、Worker 进度转发和取消生命周期。
@@ -79,7 +79,7 @@ public sealed class ExportService(PythonWorkerClient worker) : IAsyncDisposable
                 ? resultCount
                 : request.Questions.Count;
             ProgressChanged?.Invoke(this, new ExportProgress(count, count, "导出完成"));
-            return new ExportResult(format, path, count);
+            return new ExportResult(format, path, count, result.TryGetProperty("missing", out var missing) ? missing.GetInt32() : null);
         }
         finally
         {

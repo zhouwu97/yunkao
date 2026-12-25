@@ -29,11 +29,19 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     // 在 UI 线程登记和移除，导出只等点击时已排队的请求。
     private readonly Dictionary<Task, Question> _answerTasks = [];
     private HashSet<Task>? _waitingAnswers;
+    private TaskCompletionSource<QuestionBank>? _pendingBank;
+
+    private void ReleaseBank()
+    {
+        var pending = Interlocked.Exchange(ref _pendingBank, null);
+        if (pending is not null) pending.TrySetResult(new QuestionBank(_session.Questions));
+    }
     private CancellationTokenSource? _exportWait;
     private readonly Task _markerLoop;
     private CancellationTokenSource? _extractionCancellation;
     private CancellationTokenSource? _aiCancellation;
     private CancellationTokenSource? _backfill;
+    private AiBatch? _aiBatch;
     private Guid _sessionId;
     private long _sessionGeneration;
     private bool _practiceReady;
@@ -71,6 +79,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         if (_browser.Service.IsBridgeInstalled) Track(FillCredentialsOnBridgeReadyAsync());
         var settings = _services.Settings.Load();
         _task.ApplyAiSettings(settings);
+        _task.ApplySpeed(settings.ExtractionSpeed);
         _task.SetPracticeMode(settings.ExportWithoutAnswers);
         _task.Attach(this);
         RenderPanelState();
@@ -90,6 +99,44 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     void ITaskActions.ExportDefault()
         => Track(ExportAsync(ExportPathGenerator.NormalizeExtension(_services.Settings.Load().DefaultExportFormat)));
     void ITaskActions.SetPracticeMode(bool enabled) => OnPracticeModeChanged(this, enabled);
+    void ITaskActions.SetExtractionSpeed(ExtractionSpeed speed)
+    {
+        var previous = (ExtractionSpeed)_task.SpeedIndex;
+        try
+        {
+            var settings = _services.Settings.Load();
+            previous = settings.ExtractionSpeed;
+            settings.ExtractionSpeed = speed;
+            _services.Settings.Save(settings);
+            _task.ApplySpeed(settings.ExtractionSpeed);
+        }
+        catch (Exception exception)
+        {
+            _task.ApplySpeed(previous);
+            _services.Diagnostics.Error("保存提取速度失败", exception);
+            _services.Notifications.Show("提取速度未更改", "保留原速度，请稍后重试。",
+                Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error);
+        }
+    }
+
+    void ITaskActions.SetAiEnabled(bool enabled)
+    {
+        try
+        {
+            var settings = _services.Settings.Load();
+            settings.AiEnabled = enabled;
+            _services.Settings.Save(settings);
+            _task.ApplyAiSettings(settings);
+            _task.AddActivity(enabled ? "已开启 AI 自动补答，仅处理新提取的缺答题" : "已关闭 AI 自动补答，已排队的补答会继续");
+        }
+        catch (Exception exception)
+        {
+            _services.Diagnostics.Error("保存 AI 自动补答开关失败", exception);
+            _services.Notifications.Show("AI 开关保存失败", "保留原设置，请稍后重试。",
+                Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error);
+            _task.RefreshAiToggle();
+        }
+    }
 
     private void OnBrowserNavigationChanged(object? sender, BrowserNavigationEventArgs args)
     {
@@ -162,6 +209,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             {
                 _aiCancellation?.Cancel();
                 _aiCancellation = new CancellationTokenSource();
+                _services.Workspace.CurrentCourse = "";
                 _sessionId = _session.Start(sourceUrl: _browser.Service.CurrentUri?.AbsoluteUri ?? "");
             }
             AdvanceSessionGeneration();
@@ -274,6 +322,13 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     public void Stop()
     {
         if (_session.Status is not (ExtractionStatus.Running or ExtractionStatus.Paused or ExtractionStatus.Completing)) return;
+        if (_session.IsPausedAtPracticeEnd)
+        {
+            // 用户确认结束后，等待已排队的补答，保留正在进行的导出。
+            _session.Complete();
+            Track(PersistSessionAsync());
+            return;
+        }
         InvalidateCurrentSession();
         // 停止提取不取消导出；已保存题目必须仍可导出。
         _session.Stop();
@@ -319,12 +374,15 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         _exportWait?.Cancel();
         _extractionCancellation?.Cancel();
         _aiCancellation?.Cancel();
+        _pendingBank = null;
+        _aiBatch = null;
         AdvanceSessionGeneration();
     }
 
     internal async Task<IReadOnlyList<Question>> PrepareExportAsync(Guid sessionId, bool includeAnswers, ExportFilter? filter = null)
     {
         if (_exportWait is not null) throw new ExportAlreadyRunningException();
+        if (includeAnswers) ReleaseBank();
         // 打开筛选框后仍可能继续提取，同章节同题型的新题也不应延迟这次导出。
         HashSet<Task> pending = !includeAnswers || _answerTasks.Count == 0 ? []
             : filter is null ? _answerTasks.Keys.ToHashSet()
@@ -396,6 +454,8 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
                     IncludeAnswers: !settings.ExportWithoutAnswers,
                     Watermark: true),
                 CancellationToken.None).ConfigureAwait(true);
+            if (writesAnswers) missing = result.MissingCount ?? missing;
+            if (filter is not null) filter = filter with { SelectedCount = snapshot.Count };
             var record = new ExportRecord(
                 0,
                 extension.ToUpperInvariant(),
@@ -407,7 +467,9 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
                 !settings.ExportWithoutAnswers,
                 filter);
             await _services.History.SaveExportAsync(record).ConfigureAwait(true);
-            string notice = missing > 0 ? $"还有 {missing} 题缺答案，可在设置中点击“补全当前任务”后重新导出。" : "";
+            string notice = missing > 0 ? $"还有 {missing} 题缺答案，可在任务卡的导出区补答后重新导出。" : "";
+            if (snapshot.Count > result.QuestionCount) notice += $"已合并 {snapshot.Count - result.QuestionCount} 道重复题。";
+            if (extension.Equals("pdf", StringComparison.OrdinalIgnoreCase)) notice += "可通过题型目录和书签查找。";
             _task.AddActivity($"导出完成。{notice}{result.FilePath}", warning: missing > 0);
             _services.Notifications.Show(new WorkspaceBannerInfo(
                 $"已导出 {result.QuestionCount} 题 · {extension.ToUpperInvariant()}",
@@ -756,6 +818,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     private async Task ParseAndSaveCurrentQuestionAsync(QuestionMarker marker, CancellationToken cancellationToken)
     {
         if (!IsCurrentMarker(marker)) return;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         ActiveQuestionPage page = await _browser.Service.ReadActiveQuestionAsync(cancellationToken).ConfigureAwait(true)
             ?? throw new QuestionNotReadyException();
         string html = page.Html;
@@ -764,46 +827,65 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             "parseQuestion", new { html, baseUrl }, cancellationToken).ConfigureAwait(true);
         if (string.IsNullOrWhiteSpace(question.Marker)) question.Marker = page.Marker;
         question.Chapter = page.Chapter;
+        question.Course = page.Course;
         question = await _imageResolver.ResolveAsync(question, cancellationToken).ConfigureAwait(true);
         if (!IsCurrentMarker(marker)) return;
 
-        if (page.Current > 0)
-        {
-            _session.TrySetProgress(marker.SessionId, page.Current, page.Total, question.Marker);
-        }
+        // 新练习可能没有题号，不能沿用上一套的末题进度。
+        _session.TrySetProgress(marker.SessionId, page.Current, page.Total, question.Marker);
 
+        if (_session.SavedCount == 0) _services.Workspace.CurrentCourse = question.Course;
+        else if (_services.Workspace.CurrentCourse != question.Course) _services.Workspace.CurrentCourse = "";
+        int refreshed = _session.RefreshedCount;
         bool added = _session.TryAddQuestion(marker.SessionId, question);
         if (!IsCurrentMarker(marker) || _session.Status != ExtractionStatus.Running) return;
         if (!added)
         {
-            _task.AddActivity($"跳过重复题：{TrimForEvent(question.Title)}");
-            Track(PersistSessionAsync());
+            _task.AddActivity(_session.RefreshedCount > refreshed
+                ? $"已按网页更正答案：{TrimForEvent(question.Title)}"
+                : $"跳过重复题：{TrimForEvent(question.Title)}");
         }
         else
         {
             _task.AddActivity($"已保存第 {_session.SavedCount} 题：{TrimForEvent(question.Title)}");
-            Track(PersistSessionAsync());
             if (question.MissingChoiceOptions)
             {
                 _task.AddActivity($"选项不完整，已跳过 AI 补答，请重新提取：{TrimForEvent(question.Title)}");
             }
-            else if (!question.HasAnswer && _services.Settings.Load().AiEnabled)
+            else if (!question.HasAnswer && _task.AiEnabled && !_task.AiNeedsSetup)
             {
                 if (_session.IncrementAiPending(marker.SessionId))
                 {
-                    Track(TrackAnswerAsync(question, FillAiAsync(marker.SessionId, question, _aiCancellation?.Token ?? CancellationToken.None)));
+                    // 等到本组暂停或导出时再检索，后面的平台原题也能作为依据。
+                    _pendingBank ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (_aiBatch?.StopReason is not null) _aiBatch = null;
+                    _aiBatch ??= new AiBatch();
+                    Track(TrackAnswerAsync(question, FillAiAsync(marker.SessionId, question,
+                        _aiCancellation?.Token ?? CancellationToken.None, _pendingBank.Task, _aiBatch)));
                 }
             }
         }
 
-        if (_session.Total > 0 && _session.Current >= _session.Total)
-        {
-            _session.Complete();
-            Track(PersistSessionAsync());
-            return;
-        }
+        if (TryPauseAtPracticeEnd()) return;
+        Track(PersistSessionAsync());
 
+        // 仅在首次翻页前控制速度。切换档位时重算剩余时间，批次加载和重试仍由网页状态决定。
+        while (IsCurrentMarker(marker) && _session.Status == ExtractionStatus.Running)
+        {
+            long elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            int remaining = ExtractionTiming.RemainingDelayMs((ExtractionSpeed)_task.SpeedIndex, elapsed);
+            if (remaining == 0) break;
+            await Task.Delay(Math.Min(remaining, 100), cancellationToken).ConfigureAwait(true);
+        }
         await AdvanceQuestionAsync(marker, page, cancellationToken).ConfigureAwait(true);
+    }
+
+    private bool TryPauseAtPracticeEnd(bool browserReportedEnd = false)
+    {
+        if (!_session.TryPauseAtPracticeEnd(browserReportedEnd)) return false;
+        Track(PersistSessionAsync());
+        _task.AddActivity($"本组练习已读完，自动暂停。累计保存 {_session.SavedCount} 题");
+        return true;
     }
 
     private async Task AdvanceQuestionAsync(QuestionMarker marker, ActiveQuestionPage page, CancellationToken cancellationToken)
@@ -822,8 +904,7 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             }
             if (outcome == "end")
             {
-                _session.Complete();
-                Track(PersistSessionAsync());
+                TryPauseAtPracticeEnd(browserReportedEnd: true);
                 return;
             }
             if (outcome == "recovering")
@@ -855,30 +936,49 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
         "提取已暂停", message, Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning,
         "继续提取", () => Track(StartAsync())));
 
-    public async Task<string> FillMissingAnswersAsync(Guid sessionId, AiRequestConfiguration configuration)
+    /// <param name="redo">重新作答已有的 AI 答案，不使用保存的答案。</param>
+    public async Task FillMissingAnswersAsync(Guid sessionId, int confirmedCount, bool redo = false)
     {
-        if (_disposed || _resetInProgress || _startGate.CurrentCount == 0)
-            return "任务正在切换，请稍后重试。";
-        var pending = _session.BeginAiBackfill(sessionId);
-        if (pending.Count == 0) return "任务已变化或没有待补全的题目。";
+        if (_disposed) return;
+        var pending = _resetInProgress || _startGate.CurrentCount == 0 || _exportInProgress || _backfill is not null
+            ? [] : _session.BeginAiBackfill(sessionId, confirmedCount, redo);
+        if (pending.Count == 0)
+        {
+            _services.Notifications.Show("未开始补答", "当前任务或题数已变化，请在导出区重新确认。");
+            return;
+        }
 
         _aiCancellation?.Cancel();
         var batch = _aiCancellation = _backfill = new CancellationTokenSource();
-        _task.AddActivity($"AI 开始补全 {pending.Count} 道题");
+        var aiBatch = _aiBatch = new AiBatch();
+        string action = redo ? "重新作答" : "补全";
+        _task.AddActivity($"AI 开始{action} {pending.Count} 道题");
         try
         {
-            var work = Task.WhenAll(pending.Select(q => TrackAnswerAsync(q, FillAiAsync(sessionId, q, batch.Token, configuration))));
+            var bank = Task.FromResult(new QuestionBank(_session.Questions));
+            var work = Task.WhenAll(pending.Select(q => TrackAnswerAsync(q, FillAiAsync(sessionId, q, batch.Token, bank, aiBatch, manual: true, redo))));
             Track(work);
             await work;
-            if (batch.IsCancellationRequested || sessionId != _session.SessionId) return "补全已停止，已完成的答案会保留。";
+            if (batch.IsCancellationRequested || sessionId != _session.SessionId) return;
             int failed = _session.AiFailedCount;
-            string message = failed == 0 ? $"已补全 {pending.Count} 道题，可重新导出。"
-                : $"已补全 {pending.Count - failed} 道题，{failed} 道未完成。请检查诊断后重试。";
+            if (aiBatch.StopReason is { } stopReason)
+            {
+                ShowAiStopped(stopReason, failed);
+                return;
+            }
+            string message = failed == 0 ? $"已{action} {pending.Count} 道题。"
+                : $"已{action} {pending.Count - failed} 道题，{failed} 道未完成。{_session.AiProgress.LastFailure}"
+                    + (redo ? "未完成的题保留原答案。" : "可在导出区重试。");
             _task.AddActivity(message, warning: failed > 0);
-            _services.Notifications.Show("AI 补答结束", message, failed == 0
+            var redone = pending.Select(QuestionKeyBuilder.Build).ToHashSet();
+            var changed = redo ? _session.Questions.Where(q => q.PreviousAnswer is not null
+                && redone.Contains(QuestionKeyBuilder.Build(q))).ToList() : [];
+            if (redo) message += changed.Count == 0 ? "答案均无变化。" : $"{changed.Count} 道题的答案有变化。";
+            _services.Notifications.Show(new WorkspaceBannerInfo(redo ? "重新作答结束" : "AI 补答结束", message, failed == 0
                 ? Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success
-                : Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning);
-            return message;
+                : Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning,
+                changed.Count > 0 ? "对比新旧答案" : null,
+                changed.Count > 0 ? () => Track(AnswerChangesDialog.ShowAsync(changed)) : null, ReturnToWorkspace: false));
         }
         finally
         {
@@ -899,59 +999,61 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     }
 
     private async Task FillAiAsync(Guid sessionId, Question question, CancellationToken parentToken,
-        AiRequestConfiguration? configuration = null)
+        Task<QuestionBank> bank, AiBatch batch, bool manual = false, bool redo = false)
     {
         bool succeeded = false;
-        bool manual = configuration is not null;
+        string? failure = null;
         try
         {
-            if (configuration is null)
-            {
-                AppSettings settings = _services.Settings.Load();
-                configuration = new AiRequestConfiguration
-                {
-                    Provider = settings.AiProvider,
-                    BaseUrl = settings.AiBaseUrl,
-                    Model = settings.AiModel,
-                    SupportsImages = settings.AiSupportsImages,
-                    ApiKey = _services.Settings.GetAiKey(settings.AiProvider),
-                };
-                if (string.IsNullOrWhiteSpace(configuration.ApiKey) || string.IsNullOrWhiteSpace(configuration.Model)
-                    || string.IsNullOrWhiteSpace(configuration.BaseUrl))
-                {
-                    _task.AddActivity("AI 未配置完成，请填写接口地址、选择模型并保存 API Key。", true);
-                    return;
-                }
-            }
-            AiResult result = await _services.AiQueue.EnqueueAsync(question, configuration, parentToken).ConfigureAwait(false);
-            parentToken.ThrowIfCancellationRequested();
-            bool updated = _session.TryUpdateQuestion(sessionId, question, item => item.ApplyAiResult(result));
-            if (!updated) return;
+            var references = await bank.WaitAsync(parentToken).ConfigureAwait(false);
+            // 查重、读缓存和检索都会同步读磁盘。整批题同时开始，放到后台线程以免界面停顿。
+            var (origin, result) = await Task.Run(() => _services.Answers.ResolveAsync(
+                new AnswerRequest(_session, sessionId, batch, references, _services.Settings.LoadAiConfigurationForQueue,
+                    _services.Settings.LoadResearchSettings(), redo), question, parentToken), parentToken).ConfigureAwait(false);
+            if (origin == AnswerOrigin.Dropped) return;
             succeeded = true;
-            _task.AddActivity($"AI 已补全，置信度 {result.Confidence:0.00}");
+            _task.AddActivity(origin switch
+            {
+                AnswerOrigin.Reused => "重复题已沿用现有答案，未请求 AI",
+                AnswerOrigin.Cached => "已沿用以前保存的 AI 答案，未请求 AI",
+                _ => $"AI 已补全，模型自评 {result!.Confidence:0.00}" + (result.Evidence is { } evidence
+                    ? evidence.Supported ? $"，引用 {evidence.Sources.Count} 条资料" : "，未找到资料依据" : ""),
+            });
+            if (result?.Evidence?.Conflict is { Length: > 0 } conflict)
+                _task.AddActivity($"资料数据有差异：{TrimForEvent(question.Title)}。{conflict}", warning: true);
         }
         catch (OperationCanceledException) when (parentToken.IsCancellationRequested) { }
-        catch (AiResponseException exception)
+        catch (OperationCanceledException) when (batch.StopReason is not null)
         {
-            _task.AddActivity("AI 未补全 · " + exception.Message, true);
-        }
-        catch (AiHttpException exception)
-        {
-            _services.Diagnostics.Warning($"AI 请求失败 HTTP {exception.StatusCode}：{exception.Message}");
-            _task.AddActivity(exception.StatusCode == 429 ? "AI 请求过于频繁，稍后重试" : $"AI 请求失败（HTTP {exception.StatusCode}），稍后可重试", true);
+            // 整批已停止，只提示一次原因，不逐题刷屏。
+            failure = batch.StopReason;
         }
         catch (Exception exception)
         {
-            _services.Diagnostics.Warning("AI 补全失败：" + exception.Message);
-            _task.AddActivity("AI 请求失败，题目保留，稍后可重试", true);
+            failure = AiBackfillPresentation.FailureMessage(exception);
+            string code = exception is AiHttpException http ? $"HTTP {http.StatusCode}" : exception.GetType().Name;
+            _services.Diagnostics.Warning($"AI 补全失败（{code}）{failure}");
+            if (batch.StopReason is null) _task.AddActivity(failure, true);
         }
         finally
         {
-            if (!parentToken.IsCancellationRequested && _session.CompleteAiTask(sessionId, succeeded)
-                && (!manual || _session.AiPending % 10 == 0))
+            if (!parentToken.IsCancellationRequested && batch.TryAnnounceStop())
+            {
+                _task.AddActivity("AI 补答已停止：" + batch.StopReason, true);
+                if (!manual) ShowAiStopped(batch.StopReason!, _session.AiProgress.CanFillCount);
+            }
+            if (!parentToken.IsCancellationRequested && _session.CompleteAiTask(sessionId, succeeded, failure)
+                && ((!manual && batch.StopReason is null) || _session.AiPending % 10 == 0))
                 await PersistSessionAsync().ConfigureAwait(false);
+            if (!parentToken.IsCancellationRequested && _session.AiPending == 0 && sessionId == _session.SessionId)
+                _task.AddActivity("本次补答：" + batch.Stats.Describe());
         }
     }
+
+    private void ShowAiStopped(string reason, int remaining) => _services.Notifications.Show(new WorkspaceBannerInfo(
+        "AI 补答已停止", $"{reason}还有 {remaining} 题未补全，题目已保留。处理后可在导出区重试。",
+        Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning,
+        "检查 AI 配置", () => App.MainWindow?.ShowAiSettings(), ReturnToWorkspace: false));
 
     private async Task<T> CallWorkerWithRecoveryAsync<T>(string method, object parameters, CancellationToken cancellationToken)
     {
@@ -981,13 +1083,22 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
     {
         ExtractionStatus previous = _lastPresentedStatus;
         _lastPresentedStatus = _session.Status;
+        if (_session.Status is ExtractionStatus.Paused or ExtractionStatus.Completing)
+            ReleaseBank();
+        else if (_session.Status == ExtractionStatus.Error)
+        {
+            _aiCancellation?.Cancel();
+            _pendingBank = null;
+        }
         RenderPanelState();
         RenderProgress();
         if (_session.Status == ExtractionStatus.Completed && previous != ExtractionStatus.Completed && _backfill is null)
         {
-            if (_session.AiFailedCount > 0)
+            if (_session.AiFailedCount > 0 && _aiBatch?.StopReason is { } stopReason)
+                ShowAiStopped(stopReason, _session.AiFailedCount);
+            else if (_session.AiFailedCount > 0)
                 _services.Notifications.Show("提取完成，部分答案待补全",
-                    $"共 {_session.AiFailedCount} 题未补全。请检查 AI 配置，在设置中点击“补全当前任务”重试。",
+                    $"共 {_session.AiFailedCount} 题未补全。可在任务卡的导出区重试。",
                     Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning);
             else
                 _services.Notifications.Show("提取完成", $"已保存 {_session.SavedCount} 道题目，请在左侧任务卡选择导出格式。",
@@ -1097,7 +1208,8 @@ public sealed class ExtractionCoordinator : IAsyncDisposable, ITaskActions
             _session.SavedCount,
             _practiceReady,
             _browserRecovering,
-            _loginPage));
+            _loginPage,
+            _session.IsPausedAtPracticeEnd));
     }
 
     private void RenderProgress() => _task.SetProgress(_session.Current, _session.Total, _session.AiProgress);

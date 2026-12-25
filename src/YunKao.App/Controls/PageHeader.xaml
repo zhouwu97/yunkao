@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:helpers="using:YunKao.Helpers">
-  <Grid x:Name="HeaderGrid" ColumnSpacing="16" Padding="26,2,26,22" SizeChanged="OnHeaderSizeChanged">
+  <Grid x:Name="HeaderGrid" ColumnSpacing="16" Padding="20,2,20,18" SizeChanged="OnHeaderSizeChanged">
     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="*" />

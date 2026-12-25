@@ -11,7 +11,7 @@ from PySide6.QtGui import QDesktopServices
 
 from config.settings import SERVICE_NAME, HARDCODED_SCHOOL_CODE, load_config, save_config
 from config.version import APP_RELEASE
-from modules.ai_answer import infer_answer_with_ai, should_use_ai, is_placeholder_answer
+from modules.ai_answer import related_answers, infer_answer_with_ai, should_use_ai, is_placeholder_answer
 from modules.js_bridge import ExtractorBridge
 from modules.extraction_state import ExtractionRunState
 from modules.question_parser import parse_active_question
@@ -297,7 +297,7 @@ class YunKaoExtractorApp(QMainWindow):
         worker = AiFillThread(
             self.ai_session_id,
             question_index,
-            question,
+            dict(question, bank_context=related_answers(question, self.extracted_questions)),
             self.config,
             "",
             parent=self,

@@ -45,7 +45,8 @@ public readonly record struct TaskSnapshot(
     int SavedCount,
     bool IsPracticeReady,
     bool IsBrowserRecovering,
-    bool IsLoginPage);
+    bool IsLoginPage,
+    bool IsPausedAtPracticeEnd = false);
 
 /// <summary>任务面板、工具栏状态条和标题栏共用的一份展示状态。</summary>
 public sealed record TaskPresentationState(
@@ -60,7 +61,8 @@ public sealed record TaskPresentationState(
     bool CanClear,
     bool CanRestart,
     TaskStatusKind StatusKind,
-    string StatusLabel)
+    string StatusLabel,
+    string StopLabel = "停止任务，保留题目")
 {
     public bool IsActionEnabled => PrimaryAction != TaskPrimaryAction.None;
 }
@@ -91,10 +93,19 @@ public static class TaskPresentation
         {
             ExtractionStatus.Running => new(
                 "", $"提取中 · 已保存 {saved} 题", "正在连续提取",
-                "保持页面打开即可，提取完成将自动提示",
-                "暂停提取", TaskPrimaryAction.Pause, TaskActionTone.Neutral,
+                "请保持页面打开，本组练习读完后会自动暂停",
+                "暂停提取", TaskPrimaryAction.Pause, TaskActionTone.Accent,
                 ShowStop: true, canClear, canRestart,
                 TaskStatusKind.Running, $"正在提取 · {saved} 题"),
+
+            ExtractionStatus.Paused when snapshot.IsPausedAtPracticeEnd => new(
+                "", $"已暂停 · 已存 {saved} 题", "本组练习已读完",
+                snapshot.IsLoginPage
+                    ? "重新登录后可选择其他练习继续提取，也可直接导出已存题目。"
+                    : "本组已读完。选择其他练习后点“继续提取”，新题会合并保存。也可直接导出。",
+                "继续提取", snapshot.IsPracticeReady ? TaskPrimaryAction.Resume : TaskPrimaryAction.None,
+                TaskActionTone.Accent, ShowStop: true, canClear, canRestart,
+                TaskStatusKind.Paused, $"已暂停 · {saved} 题", StopLabel: "结束提取"),
 
             ExtractionStatus.Paused when !snapshot.IsPracticeReady => new(
                 "", $"已暂停 · 已存 {saved} 题", "下一步：确认练习页面",

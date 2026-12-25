@@ -89,9 +89,9 @@
 
     <ScrollViewer x:Name="SidebarScroller" Grid.Row="1" Margin="8,0,0,8" RequestedTheme="Dark"
                   HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-      <Grid x:Name="Sidebar" Padding="14,14,14,12" MinHeight="{Binding ViewportHeight, ElementName=SidebarScroller}">
+      <Grid x:Name="Sidebar" Padding="14,16,14,12" MinHeight="{Binding ViewportHeight, ElementName=SidebarScroller}">
         <Grid.RowDefinitions>
-          <RowDefinition Height="Auto" /><RowDefinition Height="*" MinHeight="20" />
+          <RowDefinition Height="Auto" /><RowDefinition Height="*" MinHeight="12" />
           <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <controls:NavigationRail x:Name="NavigationRail" />

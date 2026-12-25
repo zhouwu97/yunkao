@@ -19,11 +19,13 @@ namespace YunKao.Views;
 /// </summary>
 public sealed partial class SettingsPage : Page
 {
+    public ViewModels.TaskViewModel TaskState => App.Services.Task;
     private const string SavedCredentialMask = "●●●●●●●●";
     private readonly DispatcherQueueTimer _saveTimer;
     private bool _loading;
     private bool _savePending;
-    private bool _pendingJumpToUpdates;
+    private FrameworkElement? _pendingSection;
+    private ReleaseInfo? _proxyCheckedRelease;
     private bool _hasAiKey;
     private bool _clearingSavedKey;
     private string _modelValue = "";
@@ -48,10 +50,10 @@ public sealed partial class SettingsPage : Page
             UpdateResponsiveRows();
             App.Services.Updates.Changed += OnUpdatesChanged;
             RenderUpdateState();
-            if (_pendingJumpToUpdates)
+            if (_pendingSection is { } section)
             {
-                _pendingJumpToUpdates = false;
-                ScrollToSection(UpdatesGroup);
+                _pendingSection = null;
+                ScrollToSection(section);
             }
         };
         Unloaded += (_, _) =>
@@ -60,6 +62,9 @@ public sealed partial class SettingsPage : Page
             App.Services.Updates.Changed -= OnUpdatesChanged;
             _saveTimer.Stop();
             if (_savePending) SaveNow();
+            // 页面会保留复用，未保存的密码和 Key 不留在输入框里。
+            _loading = true;
+            YunKaoPasswordBox.Password = AiKeyBox.Password = SearchKeyBox.Password = "";
         };
     }
 
@@ -79,37 +84,68 @@ public sealed partial class SettingsPage : Page
             InitializeResponsiveRows(VisualTreeHelper.GetChild(parent, i));
     }
 
-    public void JumpToUpdates()
-    {
-        if (!IsLoaded)
-        {
-            _pendingJumpToUpdates = true;
-            return;
-        }
-        ScrollToSection(UpdatesGroup);
-    }
+    public void JumpToUpdates() => ScrollToSection(UpdatesGroup);
+    public void JumpToAi() => ScrollToSection(AiGroup);
 
-    private void OnJumpToGroup(object sender, RoutedEventArgs args)
-    {
-        var section = ((sender as MenuFlyoutItem)?.Tag as string) switch
+    private bool _syncingTab, _scrollingToSection;
+
+    private (RadioButton Tab, FrameworkElement Section)[] Sections()
+        => SectionTabs.Items.OfType<RadioButton>().Select(tab => (tab, (string)tab.Tag switch
         {
-            "Account" => AccountGroup,
+            "Account" => (FrameworkElement)AccountGroup,
             "Export" => ExportGroup,
             "Ai" => AiGroup,
             "Data" => DataGroup,
             "Updates" => UpdatesGroup,
             _ => AppearanceGroup,
-        };
-        ScrollToSection(section);
+        })).ToArray();
+
+    private void OnSectionChecked(object sender, RoutedEventArgs args)
+    {
+        if (_syncingTab || !IsLoaded) return;
+        // 从分类栏跳转时焦点留在分类栏，方向键可以连续切换。
+        ScrollToSection(Sections().First(item => ReferenceEquals(item.Tab, sender)).Section, focus: false);
     }
 
-    private void ScrollToSection(FrameworkElement section)
+    /// <summary>手动滚动时，分类栏跟随当前分组；由分类栏触发的滚动不反过来改选中项。</summary>
+    private void OnSettingsScrolled(object? sender, ScrollViewerViewChangedEventArgs args)
     {
+        if (_scrollingToSection)
+        {
+            if (!args.IsIntermediate) _scrollingToSection = false;
+            return;
+        }
+        var sections = Sections();
+        bool atEnd = SettingsScroller.VerticalOffset >= SettingsScroller.ScrollableHeight - 2 && SettingsScroller.ScrollableHeight > 0;
+        var current = atEnd ? sections[^1]
+            : sections.LastOrDefault(item => item.Section.TransformToVisual(SettingsScroller).TransformPoint(new()).Y < 80, sections[0]);
+        SelectTab(current.Tab);
+    }
+
+    private void SelectTab(RadioButton tab)
+    {
+        if (tab.IsChecked == true) return;
+        _syncingTab = true;
+        try { tab.IsChecked = true; }
+        finally { _syncingTab = false; }
+    }
+
+    private void ScrollToSection(FrameworkElement section, bool focus = true)
+    {
+        if (!IsLoaded)
+        {
+            _pendingSection = section;
+            return;
+        }
+        SelectTab(Sections().First(item => ReferenceEquals(item.Section, section)).Tab);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(section) is Control first)
+            if (focus && Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(section) is Control first)
                 first.Focus(FocusState.Programmatic);
-            section.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = !MotionService.ReduceMotion });
+            double top = section.TransformToVisual(SettingsBody).TransformPoint(new()).Y - 6;
+            double target = Math.Clamp(top, 0, SettingsScroller.ScrollableHeight);
+            if (Math.Abs(target - SettingsScroller.VerticalOffset) < 1) return;
+            _scrollingToSection = SettingsScroller.ChangeView(null, target, null, MotionService.ReduceMotion);
         });
     }
 
@@ -144,7 +180,6 @@ public sealed partial class SettingsPage : Page
             SelectByTag(ExportFormatCombo, settings.DefaultExportFormat);
             AutoOpenToggle.IsOn = settings.AutoOpenAfterExport;
             ExportWithoutAnswersToggle.IsOn = settings.ExportWithoutAnswers;
-            AiEnabledToggle.IsOn = settings.AiEnabled;
             SelectByTag(ProviderCombo, settings.AiProvider);
             _previousProvider = settings.AiProvider;
             AiBaseUrlBox.Text = settings.AiBaseUrl;
@@ -152,6 +187,11 @@ public sealed partial class SettingsPage : Page
             SetManualEntry(false);
             AiKeyBox.Password = "";
             AiSupportsImagesToggle.IsOn = settings.AiSupportsImages;
+            SelectByTag(AiConcurrencyCombo, settings.AiConcurrency.ToString());
+            SelectByTag(AiResearchCombo, settings.AiResearch);
+            SearchKeyBox.Password = "";
+            UpdateSearchKeyHint();
+            _ = RefreshResearchAsync();
             UpdateCredentialIndicators(settings);
 
             string theme = AppearancePolicy.NormalizeTheme(settings.AppearanceTheme);
@@ -209,11 +249,12 @@ public sealed partial class SettingsPage : Page
             settings.DefaultExportFormat = ReadTag(ExportFormatCombo, "PDF");
             settings.AutoOpenAfterExport = AutoOpenToggle.IsOn;
             settings.ExportWithoutAnswers = ExportWithoutAnswersToggle.IsOn;
-            settings.AiEnabled = AiEnabledToggle.IsOn;
             settings.AiProvider = ReadTag(ProviderCombo, "custom");
             settings.AiBaseUrl = AiBaseUrlBox.Text.Trim();
             settings.AiModel = _modelValue;
             settings.AiSupportsImages = AiSupportsImagesToggle.IsOn;
+            settings.AiConcurrency = int.Parse(ReadTag(AiConcurrencyCombo, "3"));
+            settings.AiResearch = ReadTag(AiResearchCombo, "materials");
             settings.AppearanceTheme = ReadTheme();
             settings.AppearanceMaterial = ReadMaterial();
             settings.AppearanceClarity = ReadClarity();
@@ -224,6 +265,7 @@ public sealed partial class SettingsPage : Page
             password ??= settings.RememberYunKaoPassword ? null : "";
             App.Services.Settings.Save(settings, apiKey, password);
             App.Services.Task.ApplyAiSettings(settings);
+            App.Services.AiQueue.Concurrency = settings.AiConcurrency;
             App.Services.Task.SetPracticeMode(settings.ExportWithoutAnswers);
             UpdateCredentialIndicators(settings);
             SetStatus($"已自动保存 · {DateTime.Now:HH:mm:ss}");
@@ -400,7 +442,6 @@ public sealed partial class SettingsPage : Page
     {
         if (_loading) return;
         UpdateAiSetupHint();
-        ScheduleSave();
     }
 
     private void OnAiEndpointChanged(object sender, TextChangedEventArgs args)
@@ -617,55 +658,6 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private async void OnFillMissingClick(object sender, RoutedEventArgs args)
-    {
-        var coordinator = App.Services.Coordinator;
-        if (coordinator is null || coordinator.Session.SavedCount == 0)
-        {
-            ShowAiMessage("请先提取题目，或在历史记录中恢复一份题库。");
-            return;
-        }
-        var session = coordinator.Session;
-        if (session.Status is ExtractionStatus.Running or ExtractionStatus.Completing || session.AiPending > 0)
-        {
-            ShowAiMessage("请暂停提取并等待已有的 AI 请求完成。");
-            return;
-        }
-        var id = session.SessionId;
-        int missing = session.Questions.Count(q => !q.HasAnswer);
-        if (missing == 0)
-        {
-            ShowAiMessage("当前任务没有需要补全的答案。");
-            return;
-        }
-        var config = ReadAiConfiguration();
-        if (config.Model.Length == 0 || config.BaseUrl.Length == 0 || !_hasAiKey || !string.IsNullOrWhiteSpace(AiKeyBox.Password))
-        {
-            ShowAiMessage("请先填写接口地址、选择模型并保存 API Key。");
-            return;
-        }
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = $"补全当前任务的 {missing} 道题？",
-            Content = $"将把缺少答案的题目{(config.SupportsImages ? "（含图片）" : "（不含图片）")}发送至 {config.BaseUrl}，使用 {config.Model} 作答，服务商可能收费。已有答案不会覆盖。",
-            PrimaryButtonText = "开始补全",
-            CloseButtonText = "取消",
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        FillMissingButton.IsEnabled = false;
-        ShowAiMessage($"正在补全 {missing} 道题，可以在工作台查看进度或停止。");
-        try
-        {
-            string result = await coordinator.FillMissingAnswersAsync(id, config);
-            if (IsLoaded) ShowAiMessage(result);
-        }
-        finally
-        {
-            FillMissingButton.IsEnabled = true;
-        }
-    }
-
     private async void OnBrowseExportFolderClick(object sender, RoutedEventArgs args)
     {
         try
@@ -760,6 +752,13 @@ public sealed partial class SettingsPage : Page
         CheckUpdatesButton.Content = updates.Phase == UpdatePhase.Checking ? "检查中…" : "检查更新";
 
         ReleaseInfo? available = updates.Available;
+        if (!ReferenceEquals(_proxyCheckedRelease, available))
+        {
+            _proxyCheckedRelease = available;
+            UpdateProxyPanel.Visibility = Visibility.Collapsed;
+            UseUpdateProxy.IsChecked = true;
+            if (available is { CanAutoUpdate: true }) _ = DetectUpdateProxyAsync(available);
+        }
         bool showDetails = available is not null;
         UpdateDetailsDivider.Visibility = showDetails ? Visibility.Visible : Visibility.Collapsed;
         UpdateDetailsPanel.Visibility = showDetails ? Visibility.Visible : Visibility.Collapsed;
@@ -772,9 +771,11 @@ public sealed partial class SettingsPage : Page
         }
 
         NewVersionTitleText.Text = $"发现新版本 v{available.Version}";
-        var metaParts = new List<string> { $"来源：{available.Source}" };
-        if (available.TotalSize is > 0) metaParts.Add($"大小：{AppUpdateService.FormatSize(available.TotalSize.Value)}");
-        if (available.IsSplit) metaParts.Add($"共 {available.DownloadAssets.Count} 个分卷");
+        string? source = updates.Phase is UpdatePhase.Downloading or UpdatePhase.Ready ? updates.Progress?.Source : null;
+        var metaParts = new List<string> { source is not null ? $"下载源：{source}"
+            : available.HasMirror ? "自动选源 · GitHub / Gitee" : $"来源：{available.Source}" };
+        long? size = available.TotalSize ?? available.Mirror?.TotalSize;
+        if (size is > 0) metaParts.Add($"大小：{AppUpdateService.FormatSize(size.Value)}");
         if (available.PublishedAt is { } publishedAt) metaParts.Add(publishedAt.ToLocalTime().ToString("yyyy-MM-dd"));
         NewVersionMetaText.Text = string.Join(" · ", metaParts);
 
@@ -797,10 +798,18 @@ public sealed partial class SettingsPage : Page
         UpdateErrorText.Text = updates.LastError ?? "";
         UpdateErrorText.Visibility = showError ? Visibility.Visible : Visibility.Collapsed;
 
-        DownloadUpdateButton.Visibility = !downloading && !ready && available.CanAutoUpdate ? Visibility.Visible : Visibility.Collapsed;
+        UseUpdateProxy.IsEnabled = updates.Phase == UpdatePhase.Available;
+        DownloadUpdateButton.Visibility = updates.Phase == UpdatePhase.Available && available.CanAutoUpdate ? Visibility.Visible : Visibility.Collapsed;
         CancelDownloadButton.Visibility = downloading ? Visibility.Visible : Visibility.Collapsed;
         RestartAndUpdateButton.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         OpenReleasePageButton.Visibility = !string.IsNullOrWhiteSpace(available.ReleasePageUrl) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task DetectUpdateProxyAsync(ReleaseInfo release)
+    {
+        bool detected = await Task.Run(() => UpdateDownloader.HasProxy(release, HttpClient.DefaultProxy));
+        if (ReferenceEquals(_proxyCheckedRelease, release) && detected)
+            UpdateProxyPanel.Visibility = Visibility.Visible;
     }
 
     private static string BuildUpdateSummary(AppUpdateService updates)
@@ -823,14 +832,18 @@ public sealed partial class SettingsPage : Page
             parts.Add("尚未检查更新");
         }
 
-        if (!string.IsNullOrWhiteSpace(updates.LastSource)) parts.Add($"来源：{updates.LastSource}");
+        if (updates.Available is null && !string.IsNullOrWhiteSpace(updates.LastSource)) parts.Add($"来源：{updates.LastSource}");
         return string.Join(" · ", parts);
     }
 
     private static string FormatProgress(UpdateProgress progress) => progress.Stage switch
     {
+        UpdateStage.Selecting => "正在比较 GitHub 和 Gitee 的下载速度…",
+        UpdateStage.Preparing => $"正在检查 {progress.Source} 的分段下载支持…",
+        UpdateStage.Switching => $"正在切换到 {progress.Source}，重新核对 SHA256…",
+        UpdateStage.Retrying => $"正在改用 {progress.Connections} 路连接重试…",
         UpdateStage.Checksum => "正在获取 SHA256 校验清单…",
-        UpdateStage.Merging => $"正在合并 {progress.PartCount} 个分卷…",
+        UpdateStage.Merging => $"正在合并 {progress.PartCount} 个分块…",
         UpdateStage.Verifying => "正在校验安装包 SHA256…",
         UpdateStage.Extracting => "校验通过，正在解压验证程序文件…",
         _ => FormatDownloadProgress(progress),
@@ -838,7 +851,9 @@ public sealed partial class SettingsPage : Page
 
     private static string FormatDownloadProgress(UpdateProgress progress)
     {
-        string prefix = progress.PartCount > 1 ? $"正在下载分卷 {progress.PartIndex}/{progress.PartCount}" : "正在下载安装包";
+        string prefix = progress.Connections > 1
+            ? $"{progress.Connections} 路并行下载 · 已完成 {progress.PartIndex}/{progress.PartCount} 块"
+            : "正在下载安装包";
         string size = progress.Total is > 0
             ? $"{AppUpdateService.FormatSize(progress.Downloaded)} / {AppUpdateService.FormatSize(progress.Total.Value)}（{progress.Fraction!.Value * 100:0}%）"
             : AppUpdateService.FormatSize(progress.Downloaded);
@@ -853,7 +868,7 @@ public sealed partial class SettingsPage : Page
 
     private async void OnDownloadUpdateClick(object sender, RoutedEventArgs args)
     {
-        await App.Services.Updates.DownloadAsync();
+        await App.Services.Updates.DownloadAsync(UseUpdateProxy.IsChecked == true);
     }
 
     private void OnCancelDownloadClick(object sender, RoutedEventArgs args)

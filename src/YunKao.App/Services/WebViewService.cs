@@ -197,7 +197,8 @@ public sealed class WebViewService : IAsyncDisposable
         string marker = root.GetProperty("marker").GetString() ?? "";
         return html.Length == 0 || marker.Length == 0 ? null
             : new ActiveQuestionPage(marker, ParseMarkerInt(root, "current"), ParseMarkerInt(root, "total"), html,
-                root.TryGetProperty("chapter", out var chapter) ? chapter.GetString() ?? "" : "");
+                root.TryGetProperty("chapter", out var chapter) ? chapter.GetString() ?? "" : "",
+                root.TryGetProperty("course", out var course) ? course.GetString() ?? "" : "");
     }
 
     public async Task<string> AdvanceQuestionAsync(Guid id, ActiveQuestionPage page, CancellationToken cancellationToken)
@@ -640,7 +641,7 @@ public sealed class WebViewService : IAsyncDisposable
     }
 }
 
-public sealed record ActiveQuestionPage(string Marker, int Current, int Total, string Html, string Chapter);
+public sealed record ActiveQuestionPage(string Marker, int Current, int Total, string Html, string Chapter, string Course);
 
 public sealed class WebViewInitializationException(string message, Exception innerException)
     : Exception(message, innerException);

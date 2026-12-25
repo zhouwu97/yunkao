@@ -10,6 +10,7 @@ namespace YunKao.Services;
 public sealed class AppServices : IAsyncDisposable
 {
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private readonly WebPageReader _pageReader;
     private IAsyncDisposable? _workspaceCoordinator;
 
     public AppServices()
@@ -21,6 +22,11 @@ public sealed class AppServices : IAsyncDisposable
         Exports = new ExportService(Worker);
         Ai = new AiService(_httpClient);
         AiQueue = new AiTaskQueue(Ai);
+        AnswerCache = new AnswerCacheStore(History.DatabasePath);
+        Materials = new MaterialStore(History.DatabasePath);
+        _pageReader = new WebPageReader();
+        Answers = new AnswerResolver(AiQueue, AnswerCache,
+            new ResearchService(Materials, new TavilySearchProvider(_httpClient), _pageReader, Diagnostics.Warning), Diagnostics.Warning);
         Updates = new AppUpdateService(Diagnostics);
         Worker.LogReceived += (_, message) => Diagnostics.Warning(message);
         Diagnostics.EntryAdded += (_, entry) => _ = History.QueueDiagnosticAsync(entry);
@@ -33,6 +39,9 @@ public sealed class AppServices : IAsyncDisposable
     public ExportService Exports { get; }
     public AiService Ai { get; }
     public AiTaskQueue AiQueue { get; }
+    public AnswerCacheStore AnswerCache { get; }
+    public MaterialStore Materials { get; }
+    public AnswerResolver Answers { get; }
     public AppUpdateService Updates { get; }
     public WorkspaceRuntime Workspace { get; } = new();
     public TaskViewModel Task { get; } = new();
@@ -56,6 +65,7 @@ public sealed class AppServices : IAsyncDisposable
     {
         AppSettings settings = Settings.Load();
         Task.ApplyAiSettings(settings);
+        AiQueue.Concurrency = settings.AiConcurrency;
         MotionService.SetReduceMotion(settings.ReduceMotion);
         await History.InitializeAsync(cancellationToken).ConfigureAwait(false);
         InterruptedSessions = await History.GetInterruptedSessionsAsync(cancellationToken).ConfigureAwait(false);
@@ -76,6 +86,7 @@ public sealed class AppServices : IAsyncDisposable
         await AiQueue.DisposeAsync().ConfigureAwait(false);
         await History.DisposeAsync().ConfigureAwait(false);
         Updates.Dispose();
+        _pageReader.Dispose();
         _httpClient.Dispose();
     }
 }

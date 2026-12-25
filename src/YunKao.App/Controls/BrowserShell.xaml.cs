@@ -55,8 +55,8 @@ public sealed partial class BrowserShell : UserControl, IBrowserActions
 
     internal void ConnectGlass(LiquidGlassScene scene)
     {
-        ErrorGlass.Connect(scene, NavigationErrorOverlay);
-        RuntimeGlass.Connect(scene, WebViewErrorOverlay);
+        ErrorGlass.Connect(scene);
+        RuntimeGlass.Connect(scene);
     }
 
     private void OnViewportSizeChanged(object sender, SizeChangedEventArgs args)

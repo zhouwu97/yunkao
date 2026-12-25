@@ -430,6 +430,8 @@ public sealed class HistoryStore : IAsyncDisposable
 
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
     {
+        // Microsoft.Data.Sqlite 的异步方法实际同步执行，遇到写锁会原地等待。先离开调用线程，避免冻结界面。
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         var connection = CreateConnection();
         try
         {

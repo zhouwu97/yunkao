@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using YunKao.Core.Updates;
@@ -156,6 +157,45 @@ public sealed class ReleaseParserTests
     }
 }
 
+public sealed class ReleaseNotesTests
+{
+    [Fact]
+    public void KeepsOnlyWhatTheUpdateDialogShows()
+    {
+        ReleaseNotes notes = ReleaseNotes.Parse("""
+            # 融智云考桌面版 v2.4.0｜更新弹窗
+
+            **旧题库请重新提取。** 说明
+
+            ## 修复
+
+            - 修复 **导出** [详情](https://x)
+            ![图](https://x/a.png)
+
+            ## 下载与升级
+
+            - 不应显示
+            """);
+        Assert.Equal("更新弹窗", notes.Headline);
+        Assert.Equal(
+            [
+                new(ReleaseNoteKind.Paragraph, "**旧题库请重新提取。** 说明"),
+                new(ReleaseNoteKind.Heading, "修复"),
+                new(ReleaseNoteKind.Bullet, "修复 **导出** 详情"),
+            ],
+            notes.Lines);
+    }
+
+    [Fact]
+    public void ToleratesNotesOutsideTheStandard()
+    {
+        Assert.Empty(ReleaseNotes.Parse(null).Lines);
+        ReleaseNotes notes = ReleaseNotes.Parse("只有一句话");
+        Assert.Equal("", notes.Headline);
+        Assert.Equal([new(ReleaseNoteKind.Paragraph, "只有一句话")], notes.Lines);
+    }
+}
+
 public sealed class UpdateCheckStateStoreTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 13, 0, 0, 0, TimeSpan.Zero);
@@ -177,7 +217,7 @@ public sealed class UpdateCheckStateStoreTests
     }
 
     [Fact]
-    public void PromptsEachNewVersionOnlyOnceAndStaysQuietAfterUpgrade()
+    public void SkipsChosenVersionAndStaysQuietAfterUpgrade()
     {
         var state = new UpdateCheckState();
         var release = new ReleaseInfo { Version = "2.2.1" };
@@ -185,7 +225,12 @@ public sealed class UpdateCheckStateStoreTests
         Assert.True(UpdateCheckStateStore.NoteRunningVersion(state, "2.2.0", Now));
         Assert.Null(state.NotBeforeUtc); // 首次运行不算升级
         Assert.True(UpdateCheckStateStore.ShouldPrompt(state, release, "2.2.0", Now));
-        state.PromptedVersion = "2.2.1";
+        UpdateCheckStateStore.Snooze(state, Now);
+        Assert.False(UpdateCheckStateStore.ShouldPrompt(state, release, "2.2.0", Now.AddHours(23)));
+        Assert.True(UpdateCheckStateStore.ShouldPrompt(state, release, "2.2.0", Now.AddHours(24)));
+        state.NotBeforeUtc = null;
+        state.SkippedVersion = "2.2.1";
+        Assert.True(UpdateCheckStateStore.ShouldPrompt(state, new ReleaseInfo { Version = "2.2.2" }, "2.2.0", Now));
         Assert.False(UpdateCheckStateStore.ShouldPrompt(state, release, "2.2.0", Now));
         Assert.False(UpdateCheckStateStore.ShouldPrompt(state, new ReleaseInfo { Version = "2.2.0" }, "2.2.0", Now));
 
@@ -207,7 +252,7 @@ public sealed class UpdateCheckStateStoreTests
             var store = new UpdateCheckStateStore(Path.Combine(directory, "update-check.json"));
             var state = new UpdateCheckState
             {
-                PromptedVersion = "2.2.1",
+                SkippedVersion = "2.2.1",
                 CachedRelease = new ReleaseInfo
                 {
                     Version = "2.2.1",
@@ -221,13 +266,13 @@ public sealed class UpdateCheckStateStoreTests
             store.Save(state);
 
             UpdateCheckState loaded = store.Load();
-            Assert.Equal("2.2.1", loaded.PromptedVersion);
+            Assert.Equal("2.2.1", loaded.SkippedVersion);
             Assert.Equal(Now, loaded.LastSuccessUtc);
             Assert.True(loaded.CachedRelease?.CanAutoUpdate);
             Assert.Single(loaded.CachedRelease!.DownloadAssets);
 
             File.WriteAllText(store.Path, "{ broken");
-            Assert.Null(store.Load().PromptedVersion);
+            Assert.Null(store.Load().SkippedVersion);
         }
         finally
         {
@@ -249,15 +294,17 @@ public sealed class UpdateFeedTests
     """;
 
     [Fact]
-    public async Task UsesGiteeWhenItHasANewerVersion()
+    public async Task KeepsBothSourcesForTheSameVersion()
     {
         var handler = new StubHandler(request => request.RequestUri == GiteeApi
             ? Json(Release("v2.3.0", "gitee.test"))
-            : throw new InvalidOperationException("GitHub should not be queried"));
+            : Json(Release("v2.3.0", "github.test")));
         UpdateCheckResult result = await new UpdateFeed(new HttpClient(handler), GiteeApi, GitHubApi).CheckAsync("2.2.0");
         Assert.True(result.IsNewer);
         Assert.Equal("Gitee", result.Latest?.Source);
-        Assert.Single(handler.Requests);
+        Assert.True(result.Latest?.HasMirror);
+        Assert.Equal("GitHub", result.Latest?.Mirror?.Source);
+        Assert.Equal(2, handler.Requests.Count);
     }
 
     [Fact]
@@ -276,11 +323,12 @@ public sealed class UpdateFeedTests
     public async Task PrefersGitHubWhenGiteeLagsBehind()
     {
         var handler = new StubHandler(request => request.RequestUri == GiteeApi
-            ? Json(Release("v2.2.0", "gitee.test"))
+            ? Json(Release("v2.2.1", "gitee.test"))
             : Json(Release("v2.3.0", "github.test")));
         UpdateCheckResult result = await new UpdateFeed(new HttpClient(handler), GiteeApi, GitHubApi).CheckAsync("2.2.0");
         Assert.True(result.IsNewer);
         Assert.Equal("GitHub", result.Latest?.Source);
+        Assert.Null(result.Latest?.Mirror);
     }
 
     [Fact]
@@ -381,7 +429,7 @@ public sealed class UpdateDownloaderTests : IDisposable
         Assert.Contains(reports, report => report.Stage == UpdateStage.Merging);
         UpdateProgress last = reports.Last(report => report.Stage == UpdateStage.Downloading);
         Assert.Equal(zip.Length, last.Downloaded);
-        Assert.Equal(zip.Length, last.Total); // 通过 HEAD 拿到的总大小
+        Assert.Equal(zip.Length, last.Total); // 探测时拿到的总大小
         Assert.Equal(1.0, last.Fraction);
 
         string root = UpdatePackage.ExtractAndLocate(path, Path.Combine(_directory, "staging"), "2.3.0");
@@ -409,6 +457,169 @@ public sealed class UpdateDownloaderTests : IDisposable
         Assert.Single(handler.Requests); // 只请求了校验清单，没有下载安装包
     }
 
+    private static ReleaseInfo SingleRelease(long size) => SplitRelease("2.3.0", 1) with
+    {
+        Source = "GitHub",
+        ChecksumUrl = "https://github.test/SHA256SUMS.txt",
+        DownloadAssets = [new ReleaseAsset("yunkao-desktop-v2.3.0-windows-x64.zip", "https://github.test/z.zip", size)],
+    };
+
+    private static HttpResponseMessage HashResponse(byte[] data) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(Convert.ToHexString(SHA256.HashData(data))),
+    };
+
+    private static HttpResponseMessage Partial(byte[] data, RangeItemHeaderValue range)
+    {
+        int start = (int)range.From!.Value, end = (int)range.To!.Value;
+        var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+        {
+            Content = new ByteArrayContent(data, start, end - start + 1),
+        };
+        response.Content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, data.Length);
+        return response;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SixteenSimultaneousRangesMergeInOrder(bool split)
+    {
+        byte[] data = new byte[32 * 1024 * 1024 + 13];
+        new Random(42).NextBytes(data);
+        int middle = data.Length / 2;
+        byte[][] parts = split ? [data[..middle], data[middle..]] : [data];
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int started = 0;
+        var handler = new AsyncHandler(async (request, token) =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith(".txt")) return HashResponse(data);
+            byte[] part = parts[path == "/part02" ? 1 : 0];
+            var range = Assert.Single(request.Headers.Range!.Ranges);
+            if (range.To == 0) return Partial(part, range);
+            if (Interlocked.Increment(ref started) == 16) allStarted.SetResult();
+            await allStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            if (range.From == 0) await Task.Delay(30, token);
+            return Partial(part, range);
+        });
+
+        var reports = new List<UpdateProgress>();
+        var release = split ? SplitRelease("2.3.0", 2) : SingleRelease(data.Length);
+        string path = await new UpdateDownloader(new HttpClient(handler))
+            .DownloadAsync(release, _directory, new SyncProgress(reports.Add));
+        Assert.Equal(16, started);
+        Assert.Equal(data.Length, new FileInfo(path).Length);
+        var progress = reports.Where(p => p.Stage == UpdateStage.Downloading).ToArray();
+        Assert.All(progress, p => Assert.Equal(16, p.Connections));
+        Assert.True(progress.Select(p => p.Downloaded).SequenceEqual(progress.Select(p => p.Downloaded).Order()));
+        Assert.Equal(data.Length, progress[^1].Downloaded);
+        Assert.Equal(16, progress[^1].PartIndex);
+        Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FallsBackToFullGetForIgnoredOrIncorrectRanges(bool malformed)
+    {
+        byte[] data = new byte[4 * 1024 * 1024 + 1];
+        int whole = 0;
+        var handler = new StubHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(".txt")) return HashResponse(data);
+            if (request.Headers.Range is null) Interlocked.Increment(ref whole);
+            else if (malformed) return Partial(data, new RangeItemHeaderValue(0, 0));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
+        });
+        string path = await new UpdateDownloader(new HttpClient(handler)).DownloadAsync(SingleRelease(data.Length), _directory);
+        Assert.Equal(1, whole);
+        Assert.Equal(data.Length, new FileInfo(path).Length);
+        Assert.Single(Directory.GetFiles(_directory));
+    }
+
+    [Fact]
+    public async Task ThrottlingReducesConcurrency()
+    {
+        byte[] data = new byte[16 * 1024 * 1024];
+        var reports = new List<UpdateProgress>();
+        var handler = new StubHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(".txt")) return HashResponse(data);
+            var range = Assert.Single(request.Headers.Range!.Ranges);
+            if (range.To > 0 && range.To - range.From < 3 * 1024 * 1024)
+                return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            return Partial(data, range);
+        });
+        await new UpdateDownloader(new HttpClient(handler)).DownloadAsync(SingleRelease(data.Length), _directory, new SyncProgress(reports.Add));
+        Assert.Contains(reports, p => p.Stage == UpdateStage.Retrying && p.Connections == 4);
+        Assert.Contains(reports, p => p.Connections == 4 && p.Fraction == 1);
+    }
+
+    [Fact]
+    public async Task CancellingParallelDownloadCleansFilesWithoutRetry()
+    {
+        byte[] data = new byte[8 * 1024 * 1024];
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var handler = new AsyncHandler(async (request, token) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith(".txt")) return HashResponse(data);
+            var range = Assert.Single(request.Headers.Range!.Ranges);
+            if (range.From > 0) await Task.Delay(Timeout.Infinite, token);
+            return Partial(data, range);
+        });
+        var reports = new SyncProgress(p => { if (p.Downloaded > 0) stop.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new UpdateDownloader(new HttpClient(handler)).DownloadAsync(SingleRelease(data.Length), _directory, reports, stop.Token));
+        Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RacesPackageSamplesAndPinsChecksumOnFailover(bool failFirst, bool inconsistent)
+    {
+        byte[] data = BuildPackageZip("2.3.0");
+        var release = SplitRelease("2.3.0", 1) with { Mirror = SingleRelease(data.Length) };
+        var reports = new List<UpdateProgress>();
+        int gitee = 0, github = 0;
+        var handler = new AsyncHandler(async (request, token) =>
+        {
+            bool cn = request.RequestUri!.Host == "gitee.test";
+            if (request.RequestUri.AbsolutePath.EndsWith(".txt"))
+                return HashResponse(cn && inconsistent ? [0] : data);
+            if (cn && Interlocked.Increment(ref gitee) == 1) await Task.Delay(Timeout.Infinite, token);
+            if (!cn && Interlocked.Increment(ref github) > 1 && failFirst) throw new HttpRequestException("offline");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
+        });
+        var task = new UpdateDownloader(new HttpClient(handler)).DownloadAsync(release, _directory, new SyncProgress(reports.Add));
+        if (inconsistent)
+        {
+            await Assert.ThrowsAsync<UpdateVerificationException>(() => task);
+            Assert.Empty(Directory.GetFiles(_directory));
+            return;
+        }
+        Assert.Equal(data, File.ReadAllBytes(await task));
+        Assert.Equal("GitHub", reports.First(p => p.Stage == UpdateStage.Downloading).Source);
+        Assert.Equal(failFirst ? "Gitee" : "GitHub", reports[^1].Source);
+    }
+
+    [Fact]
+    public void ProxyDetectionRespectsBypassForBothSites()
+    {
+        var release = SplitRelease("2.3.0", 2) with { Mirror = SingleRelease(100) };
+        var proxy = new WebProxy("http://localhost:8080") { BypassList = ["gitee"] };
+        Assert.True(UpdateDownloader.HasProxy(release, proxy));
+        proxy.BypassList = ["gitee", "github"];
+        Assert.False(UpdateDownloader.HasProxy(release, proxy));
+    }
+
+    private sealed class AsyncHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => respond(request, token);
+    }
+
     [Fact]
     public void ExtractRejectsIncompletePackageAndVersionMismatch()
     {
@@ -434,7 +645,7 @@ internal sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> 
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        Requests.Add(request);
+        lock (Requests) Requests.Add(request);
         if (request.Method == HttpMethod.Head)
         {
             HttpResponseMessage full = respond(new HttpRequestMessage(HttpMethod.Get, request.RequestUri));

@@ -12,7 +12,7 @@ using YunKao.Services;
 
 namespace YunKao.Controls;
 
-/// <summary>Tethers a native component to its resting location using the reference jelly solver.</summary>
+/// <summary>Firm press feedback for a native button: a short swell and a slight pull towards the pointer.</summary>
 internal sealed class LiquidGlassInteraction : IDisposable
 {
     private static readonly ConditionalWeakTable<UIElement, LiquidGlassInteraction> Owners = new();
@@ -36,7 +36,7 @@ internal sealed class LiquidGlassInteraction : IDisposable
         Func<bool> available, Action<LiquidSurfaceMotion, double, double>? paint = null)
     {
         _geometry = geometry; Input = input; _available = available; _paint = paint;
-        _motion = new LiquidSurfaceMotion(input is ButtonBase ? 4 : 12, dragGain: .18);
+        _motion = new LiquidSurfaceMotion(3, intensity: .5, dragGain: .18, firm: true);
         if (Owners.TryGetValue(input, out var previous)) previous.Dispose();
         Owners.Add(input, this);
         _originalTransform = input.RenderTransform;
@@ -92,6 +92,8 @@ internal sealed class LiquidGlassInteraction : IDisposable
             _motion.SetBounds(22 - rect.Left + _motion.PositionX, viewport.ActualWidth - 22 - rect.Right + _motion.PositionX,
                 22 - rect.Top + _motion.PositionY, viewport.ActualHeight - 22 - rect.Bottom + _motion.PositionY);
         }
+        bool round = _geometry.ActualWidth <= 44 && Math.Abs(_geometry.ActualWidth - _geometry.ActualHeight) < 4;
+        _motion.Growth = LiquidPressBounce.Growth(_geometry.ActualWidth, round);
         _motion.Press(world.Position.X, world.Position.Y, _geometry.ActualWidth, _geometry.ActualHeight, Pressure(world));
         TrackRoot(root);
         // Buttons keep native click/capture until a real drag is detected. Touch retains native pan ownership.

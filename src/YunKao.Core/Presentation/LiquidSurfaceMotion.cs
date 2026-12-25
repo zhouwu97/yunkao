@@ -3,7 +3,7 @@ using System.Numerics;
 namespace YunKao.Core.Presentation;
 
 /// <summary>Design-systems' tethered jelly motion (7a424c93): temporary travel, lift, velocity strain and lag-driven bend.</summary>
-public sealed class LiquidSurfaceMotion(double maxTravel = 75, double intensity = .7, double dragGain = 1)
+public sealed class LiquidSurfaceMotion(double maxTravel = 75, double intensity = .7, double dragGain = 1, bool firm = false)
 {
     private Spring _x, _y, _press, _stretch, _bendX, _bendY;
     private double _startX, _startY, _baseX, _baseY, _angle;
@@ -18,7 +18,9 @@ public sealed class LiquidSurfaceMotion(double maxTravel = 75, double intensity 
     public double Angle => _angle;
     public double BendX => _bendX.Value;
     public double BendY => _bendY.Value;
-    public double Lift => 1 + Pressure * _amount * .035;
+    /// <summary>Scale added while a firm control is pressed; see <see cref="LiquidPressBounce"/>.</summary>
+    public double Growth { get; set; }
+    public double Lift => firm ? 1 + _press.Value * Growth : 1 + Pressure * _amount * .035;
     public double Energy => Math.Abs(Stretch) + Math.Sqrt(BendX * BendX + BendY * BendY) * .015;
     public bool Moving => _x.Moving || _y.Moving || _press.Moving || _stretch.Moving || _bendX.Moving || _bendY.Moving;
 
@@ -68,15 +70,24 @@ public sealed class LiquidSurfaceMotion(double maxTravel = 75, double intensity 
     {
         if (!double.IsFinite(seconds) || seconds <= 0) return;
         double dt = Math.Min(seconds, .05);
-        _x.Step(dt, 260, Held ? 22 : 17); _y.Step(dt, 260, Held ? 22 : 17);
-        _press.Step(dt, 310, 18);
+        if (firm)
+        {
+            _x.Step(dt, 440, Held ? 38 : 36); _y.Step(dt, 440, Held ? 38 : 36);
+            var (stiffness, damping) = LiquidPressBounce.Tuning(Held);
+            _press.Step(dt, stiffness, damping);
+        }
+        else
+        {
+            _x.Step(dt, 260, Held ? 22 : 17); _y.Step(dt, 260, Held ? 22 : 17);
+            _press.Step(dt, 310, 18);
+        }
         double speed = Math.Sqrt(_x.Velocity * _x.Velocity + _y.Velocity * _y.Velocity);
         if (speed > 16) _angle = Math.Atan2(_y.Velocity, _x.Velocity);
         _stretch.Target = Math.Min(speed / 2400, .25) * _amount;
-        _stretch.Step(dt, 230, 15);
+        _stretch.Step(dt, firm ? 460 : 230, firm ? 36 : 15);
         _bendX.Target = Math.Clamp((_x.Target - PositionX) * .12, -11, 11) * _amount;
         _bendY.Target = Math.Clamp((_y.Target - PositionY) * .12, -11, 11) * _amount;
-        _bendX.Step(dt, 190, 14); _bendY.Step(dt, 190, 14);
+        _bendX.Step(dt, firm ? 420 : 190, firm ? 34 : 14); _bendY.Step(dt, firm ? 420 : 190, firm ? 34 : 14);
     }
 
     public Matrix3x2 CreatePose(double width, double height, double originX = 0, double originY = 0)

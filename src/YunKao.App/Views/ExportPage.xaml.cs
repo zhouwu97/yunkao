@@ -24,12 +24,14 @@ public sealed partial class ExportPage : Page
     private async void OnRefreshClick(object sender, RoutedEventArgs args) => await ViewModel.LoadAsync(reset: true);
     private async void OnMoreClick(object sender, RoutedEventArgs args) => await ViewModel.LoadAsync(reset: false);
     private async void OnSearchChanged(object sender, TextChangedEventArgs args)
-        => await ViewModel.SearchAsync(((TextBox)sender).Text);
+        => await ViewModel.SearchAsync(SearchBox.Text);
+
+    private void OnRowSizeChanged(object sender, SizeChangedEventArgs args) => Helpers.RecordRows.Fit(sender);
+    private void OnRowChanging(ListViewBase sender, ContainerContentChangingEventArgs args) => Helpers.RecordRows.Divide(args);
 
     private void OnFindInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        SearchBox.Focus(FocusState.Keyboard);
-        SearchBox.SelectAll();
+        SearchBox.FocusInput(selectAll: true);
         args.Handled = true;
     }
 
@@ -39,7 +41,7 @@ public sealed partial class ExportPage : Page
         else if (!string.IsNullOrWhiteSpace(SearchBox.Text))
         {
             SearchBox.Text = "";
-            SearchBox.Focus(FocusState.Keyboard);
+            SearchBox.FocusInput();
         }
         else App.MainWindow?.ShowPage(YunKao.Controls.NavigationTarget.Workspace);
     }
@@ -112,7 +114,7 @@ public sealed partial class ExportPage : Page
             {
                 questions = record.Filter.Apply(questions);
             }
-            if (record.Filter is not null && questions.Count != record.QuestionCount)
+            if (record.Filter is not null && questions.Count != (record.Filter.SelectedCount ?? record.QuestionCount))
             {
                 ViewModel.StatusText = "原筛选范围内的题目不完整，请恢复历史任务后重新筛选。";
                 return;
@@ -130,6 +132,7 @@ public sealed partial class ExportPage : Page
                     questions,
                     record.IncludeAnswers,
                     Watermark: true));
+            if (writesAnswers) missing = result.MissingCount ?? missing;
             await App.Services.History.SaveExportAsync(new ExportRecord(
                 0,
                 result.Format.ToUpperInvariant(),
@@ -139,7 +142,7 @@ public sealed partial class ExportPage : Page
                 "completed",
                 snapshot.SessionId,
                 record.IncludeAnswers,
-                record.Filter));
+                record.Filter is null ? null : record.Filter with { SelectedCount = questions.Count }));
             await LoadAsync(reset: true);
             ViewModel.StatusText = missing > 0 ? $"已导出，还有 {missing} 题缺答案，可恢复任务后补全。" : "重新导出完成：" + result.FilePath;
             App.Services.Notifications.Show(new WorkspaceBannerInfo(

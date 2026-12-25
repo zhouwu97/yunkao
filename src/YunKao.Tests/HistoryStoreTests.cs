@@ -6,6 +6,28 @@ namespace YunKao.Tests;
 public sealed class HistoryStoreTests
 {
     [Fact]
+    public async Task Reading_while_the_database_is_locked_does_not_block_the_caller()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"yunkao-lock-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var store = new HistoryStore(path);
+            await store.InitializeAsync();
+            await using var other = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False");
+            await other.OpenAsync();
+            await using var command = other.CreateCommand();
+            command.CommandText = "BEGIN EXCLUSIVE";
+            await command.ExecuteNonQueryAsync();
+            Task<IReadOnlyList<ExportRecord>> read = store.GetExportsAsync(limit: 1);
+            Assert.False(read.IsCompleted);
+            command.CommandText = "ROLLBACK";
+            await command.ExecuteNonQueryAsync();
+            Assert.Empty(await read);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Queued_saves_keep_the_last_question_and_completion_state()
     {
         string path = Path.Combine(Path.GetTempPath(), $"yunkao-turns-{Guid.NewGuid():N}.db");

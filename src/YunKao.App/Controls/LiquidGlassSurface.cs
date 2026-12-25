@@ -19,11 +19,9 @@ public sealed partial class LiquidGlassSurface : Grid
     private readonly Border _wash = new() { IsHitTestVisible = false };
     private LiquidGlassRenderer? _renderer;
     private LiquidGlassScene? _scene, _ownedScene, _connectedScene;
-    private UIElement? _connectedInput;
     private LiquidGlassInteraction? _interaction;
     private bool _subscribed;
     private bool _materialReady;
-    private double _activation;
     private (Point Origin, Point X, Point Y)? _position;
 
     // Material geometry must not use Grid.CornerRadius: that also clips the overflowing optical layer.
@@ -34,13 +32,12 @@ public sealed partial class LiquidGlassSurface : Grid
     public static readonly DependencyProperty SolidBackgroundProperty = Register(nameof(SolidBackground), typeof(Brush), null);
     public static readonly DependencyProperty BackdropSourceProperty = Register(nameof(BackdropSource), typeof(FrameworkElement), null);
     public static readonly DependencyProperty BlurProperty = Register(nameof(Blur), typeof(bool), true);
-    public static readonly DependencyProperty BlurAmountProperty = Register(nameof(BlurAmount), typeof(double), .25d);
-    public static readonly DependencyProperty RefractionAmountProperty = Register(nameof(RefractionAmount), typeof(double), 28d);
+    public static readonly DependencyProperty BlurAmountProperty = Register(nameof(BlurAmount), typeof(double), 6d);
+    public static readonly DependencyProperty RefractionAmountProperty = Register(nameof(RefractionAmount), typeof(double), 24d);
     public static readonly DependencyProperty SaturationProperty = Register(nameof(Saturation), typeof(double), 1.12d);
     public static readonly DependencyProperty DispersionProperty = Register(nameof(Dispersion), typeof(double), .35d);
     public static readonly DependencyProperty TintScaleProperty = Register(nameof(TintScale), typeof(double), 1d);
     public static readonly DependencyProperty ShowSheenProperty = Register(nameof(ShowSheen), typeof(bool), true);
-    public static readonly DependencyProperty PressLensProperty = Register(nameof(PressLens), typeof(bool), false);
     public static readonly DependencyProperty CompareOnlyProperty = Register(nameof(CompareOnly), typeof(bool), false);
     public static readonly DependencyProperty FallbackOpacityProperty = DependencyProperty.Register(
         nameof(FallbackOpacity), typeof(double), typeof(LiquidGlassSurface), new PropertyMetadata(1d));
@@ -57,8 +54,6 @@ public sealed partial class LiquidGlassSurface : Grid
     public double Dispersion { get => (double)GetValue(DispersionProperty); set => SetValue(DispersionProperty, value); }
     public double TintScale { get => (double)GetValue(TintScaleProperty); set => SetValue(TintScaleProperty, value); }
     public bool ShowSheen { get => (bool)GetValue(ShowSheenProperty); set => SetValue(ShowSheenProperty, value); }
-    /// <summary>Show the clear moving-lens material while pressed, above the ordinary resting fill.</summary>
-    public bool PressLens { get => (bool)GetValue(PressLensProperty); set => SetValue(PressLensProperty, value); }
     public bool CompareOnly { get => (bool)GetValue(CompareOnlyProperty); set => SetValue(CompareOnlyProperty, value); }
 
     private static DependencyProperty Register(string name, Type type, object? value)
@@ -95,7 +90,7 @@ public sealed partial class LiquidGlassSurface : Grid
         _subscribed = true;
         GlassSettings.Changed += OnMaterialChanged;
         LayoutUpdated += OnLayoutUpdated;
-        AttachInput(_connectedInput ?? FindInput());
+        AttachInput(FindInput());
         UpdateMaterial();
     }
 
@@ -112,12 +107,10 @@ public sealed partial class LiquidGlassSurface : Grid
         _position = null;
     }
 
-    internal void Connect(LiquidGlassScene scene, UIElement input)
+    internal void Connect(LiquidGlassScene scene)
     {
         if (!ReferenceEquals(_connectedScene, scene)) ReleaseRenderer();
         _connectedScene = scene;
-        _connectedInput = input;
-        if (IsLoaded) AttachInput(input);
         UpdateMaterial();
     }
 
@@ -131,29 +124,23 @@ public sealed partial class LiquidGlassSurface : Grid
             () => _renderer is { HasFailed: false } && !GlassSettings.IsSolid, PaintInteraction);
     }
 
-    private UIElement? FindInput()
+    // Only buttons answer a press. Panels are a calm surface for text and never move.
+    private ButtonBase? FindInput()
     {
         for (DependencyObject? node = VisualTreeHelper.GetParent(this); node is not null; node = VisualTreeHelper.GetParent(node))
-        {
             if (node is ButtonBase button) return button;
-            if (node is GlassPanel { Content: not null } panel) return panel;
-        }
-        return VisualTreeHelper.GetParent(this) as UIElement;
+        return null;
     }
 
     private void PaintInteraction(LiquidSurfaceMotion motion, double x, double y)
     {
-        _activation = Math.Clamp(motion.Pressure, 0, 1);
         _renderer?.SetInteraction(motion.Pressure, x, y);
         _renderer?.SetJellyPose(motion.Stretch, motion.Angle, motion.Lift, motion.BendX, motion.BendY, motion.Energy);
-        UpdatePresentation();
     }
 
     private void UpdatePresentation()
     {
-        double glass = _materialReady ? PressLens ? _activation : 1 : 0;
-        _optics.Opacity = PressLens ? glass : 1;
-        _wash.Opacity = FallbackOpacity = 1 - glass;
+        _wash.Opacity = FallbackOpacity = _materialReady ? 0 : 1;
     }
 
     private void OnMaterialChanged(object? sender, EventArgs args)
@@ -206,17 +193,10 @@ public sealed partial class LiquidGlassSurface : Grid
         if (_scene is null)
         {
             _optics.Margin = new Thickness(0);
-            if (PressLens)
-            {
-                CompositionBackdropService.Detach(_optics);
-                _materialReady = false;
-                UpdatePresentation();
-                return;
-            }
             bool blurred = Blur && CompositionBackdropService.TryAttach(_optics,
-                Clamp(BlurAmount, 0, 64, 1.5f), Clamp(Saturation, 0, 2, 1.12f), (float)SurfaceCorners.TopLeft);
+                Clamp(BlurAmount, 0, 64, 6), Clamp(Saturation, 0, 2, 1.12f), (float)SurfaceCorners.TopLeft);
             if (!blurred) CompositionBackdropService.Detach(_optics);
-            _wash.Opacity = blurred ? Math.Clamp(GlassSettings.TintOpacity * TintScale, 0, 1) : 1;
+            _wash.Opacity = blurred ? Math.Clamp(GlassSettings.TintOpacityFor(ActualTheme == ElementTheme.Dark) * TintScale, 0, 1) : 1;
             return;
         }
         try
@@ -225,18 +205,17 @@ public sealed partial class LiquidGlassSurface : Grid
             _renderer ??= new LiquidGlassRenderer(_optics, _scene, 0,
                 materialReady: ready => { _materialReady = ready; UpdatePresentation(); });
             CornerRadius c = SurfaceCorners;
+            bool dark = ActualTheme == ElementTheme.Dark;
             Color tint = Tint is SolidColorBrush brush ? brush.Color
-                : ActualTheme == ElementTheme.Dark ? Color.FromArgb(255, 42, 39, 61) : Color.FromArgb(255, 255, 255, 255);
-            // Large panels use the reference Demo's clear transmission. The window's
-            // stronger Mica/acrylic wash must not turn the optical surface milky.
-            double tintOpacity = _interaction?.Input is GlassPanel
-                ? Math.Min(GlassSettings.TintOpacity, .06) : GlassSettings.TintOpacity;
+                : dark ? Color.FromArgb(255, 42, 39, 61) : Color.FromArgb(255, 255, 255, 255);
+            double tintOpacity = GlassSettings.TintOpacityFor(dark);
             _renderer.SetMaterial(new(
                 new GlassCorners((float)c.TopLeft, (float)c.TopRight, (float)c.BottomRight, (float)c.BottomLeft),
-                Blur ? Clamp(BlurAmount, 0, 64, 1.5f) : 0,
+                Blur ? Clamp(BlurAmount, 0, 64, 6) : 0,
                 Clamp(RefractionAmount, 0, 80, 24), Clamp(Saturation, 0, 2, 1.12f), tint,
                 Clamp(tintOpacity * TintScale, 0, 1, .04f), ShowSheen,
-                Padding: DeformationPadding, Dispersion: Clamp(Dispersion, 0, 1, .35f), PressLens: PressLens, CompareOnly: CompareOnly));
+                Padding: DeformationPadding, Dispersion: Clamp(Dispersion, 0, 1, .35f), CompareOnly: CompareOnly,
+                Shadow: ShowSheen ? dark ? .42f : .17f : 0));
             _interaction?.Paint();
         }
         catch (Exception ex)

@@ -16,6 +16,8 @@ VERSION_FILE = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)) / "VERSION"
 WORKER_VERSION = VERSION_FILE.read_text(encoding="utf-8-sig").strip() if VERSION_FILE.is_file() else "dev"
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from modules.document_reader import read_document  # noqa: E402
+from modules.answer_format import is_placeholder_answer, unique_questions
 from modules.exporter import (  # noqa: E402
     export_to_docx,
     export_to_html,
@@ -29,6 +31,10 @@ from worker.protocol import read_message, write_message  # noqa: E402
 
 class WorkerCancelled(Exception):
     """任务被 C# 端主动取消。"""
+
+
+# MuPDF 不能在多个线程中同时使用。导出和读取文档都会用到它，两者依次进行。
+_document_lock = threading.Lock()
 
 
 class WorkerRuntime:
@@ -87,7 +93,7 @@ def _ensure_not_cancelled(cancel_event):
 
 
 def _export(params, runtime, cancel_event, request_id):
-    questions = params.get("questions") or []
+    questions = unique_questions(params.get("questions"))
     file_path = str(params.get("filePath") or "")
     export_format = str(params.get("format") or "").lower()
     include_answers = bool(params.get("includeAnswers", True))
@@ -131,7 +137,8 @@ def _export(params, runtime, cancel_event, request_id):
         raise ValueError(f"unsupported export format: {export_format}")
 
     progress(total, total, "导出完成")
-    return {"filePath": file_path, "format": export_format, "count": total}
+    return {"filePath": file_path, "format": export_format, "count": total,
+            "missing": sum(is_placeholder_answer(q.get("answer")) for q in questions)}
 
 
 def _run_request(request, runtime, cancel_event=None):
@@ -173,7 +180,13 @@ def _run_request(request, runtime, cancel_event=None):
                 return
             runtime.response(request_id, result)
         elif method == "export":
-            runtime.response(request_id, _export(params, runtime, cancel_event, request_id))
+            with _document_lock:
+                result = _export(params, runtime, cancel_event, request_id)
+            runtime.response(request_id, result)
+        elif method == "readDocument":
+            with _document_lock:
+                sections = read_document(str(params.get("filePath") or ""), lambda: _ensure_not_cancelled(cancel_event))
+            runtime.response(request_id, {"sections": sections})
         else:
             raise ValueError(f"unknown method: {method}")
     except WorkerCancelled:

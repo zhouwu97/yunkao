@@ -32,11 +32,13 @@ public sealed partial class NavigationRail : UserControl
 {
     private NavigationTarget _activeTarget = NavigationTarget.Workspace;
     private bool _isLoaded;
-    private bool _compact;
+    private bool _compact, _dense;
     private LiquidGlassScene? _scene;
-    private LiquidGlassScene? _labels;
+    private LiquidGlassLabels? _labels;
     private LiquidGlassRenderer? _lens;
     private readonly LiquidRailMotion _motion = new();
+    private readonly LiquidPressBounce _bounce = new();
+    private bool _lensReady;
     private long _lastTick;
     private uint? _pointer;
     private double _lastY, _speed, _grabX, _grabOffsetY, _lightX = .22, _lightY = .1, _compression;
@@ -55,7 +57,7 @@ public sealed partial class NavigationRail : UserControl
         Loaded += (_, _) =>
         {
             _isLoaded = true;
-            _labels = new LiquidGlassScene(NavigationItems);
+            _labels = new LiquidGlassLabels(NavigationItems, vertical: true) { Ink = Microsoft.UI.Colors.White };
             ApplyStyles();
             GlassSettings.Changed += OnGlassChanged;
             MotionService.Changed += OnMotionChanged;
@@ -70,6 +72,7 @@ public sealed partial class NavigationRail : UserControl
             _pointer = null;
             GestureSurface.ReleasePointerCaptures();
             StopMotion();
+            _bounce.Reset();
             _lens?.Dispose();
             _lens = null;
             _labels?.Dispose();
@@ -93,6 +96,7 @@ public sealed partial class NavigationRail : UserControl
     {
         if (!MotionService.ReduceMotion) return;
         StopMotion();
+        _bounce.Reset();
         _motion.Snap((int)_activeTarget * Step);
         PaintMotion();
     }
@@ -100,22 +104,32 @@ public sealed partial class NavigationRail : UserControl
     public void RefreshLens()
     {
         if (!_isLoaded || _scene is null) return;
-        if (GlassSettings.IsSolid || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        bool solid = GlassSettings.IsSolid;
+        BaseGlass.Visibility = RestPill.Visibility = solid ? Visibility.Collapsed : Visibility.Visible;
+        LensFallback.Visibility = solid ? Visibility.Visible : Visibility.Collapsed;
+        if (solid || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
             _lens?.Dispose();
             _lens = null;
+            _lensReady = false;
             App.Services.Workspace.NavigationMaterial = "实体选中态";
             return;
         }
         try
         {
-            _lens ??= new LiquidGlassRenderer(LensHost, _scene, 32, LensFallback, _labels,
-                materialReady: ready => Canvas.SetZIndex(SelectionBlob, ready ? 1 : 0));
+            _lens ??= new LiquidGlassRenderer(LensHost, _scene, 32, _labels, materialReady: ready =>
+            {
+                _lensReady = ready;
+                App.Services.Workspace.NavigationMaterial = ready ? "GPU · 曲面液态玻璃" : "基础材质";
+                PaintMotion();
+            });
             // Preserve a clear center on the dark rail. Keep rim refraction, but remove
             // blur, tint and the pressed interior glint/shadow that reads as an oval wash.
-            _lens.SetMaterial(new(new GlassCorners(_compact ? 25 : 22), 0,
+            if (_labels is not null) _labels.Pivot = _compact ? .5 : .155;
+            _lens.SetMaterial(new(new GlassCorners((float)RowHeight / 2), 0,
                 LiquidLensPreset.Refraction, LiquidLensPreset.Saturation,
-                Windows.UI.Color.FromArgb(255, 255, 255, 255), 0, true, 24, LiquidLensPreset.Dispersion, InteriorEffects: 0));
+                Windows.UI.Color.FromArgb(255, 255, 255, 255), 0, true, 24, LiquidLensPreset.Dispersion, InteriorEffects: 0,
+                Growth: _compact ? new(6, 10) : new(12, (float)RowHeight * .2f)));
             _lens.Invalidate();
         }
         catch (Exception ex)
@@ -130,6 +144,7 @@ public sealed partial class NavigationRail : UserControl
         if (_pointer.HasValue)
         {
             _pointer = null;
+            _bounce.Release();
             GestureSurface.ReleasePointerCaptures();
         }
         bool changed = _activeTarget != target || _motion.Held;
@@ -139,14 +154,33 @@ public sealed partial class NavigationRail : UserControl
         if (_isLoaded) MoveSelection(changed && !_keyboardSelection);
     }
 
+    private double RowHeight => _compact ? 50 : _dense ? 44 : 49;
+
+    /// <summary>窗口较矮时收紧行高，把空间让给任务卡。</summary>
+    public void SetDense(bool dense)
+    {
+        if (_dense == dense) return;
+        _dense = dense;
+        ApplyLayout();
+    }
+
     /// <summary>紧凑模式在图标下显示页面短名。</summary>
     public void SetCompact(bool compact)
     {
         _compact = compact;
+        ApplyLayout();
+    }
+
+    private void ApplyLayout()
+    {
         ApplyStyles();
-        SelectionBlob.Width = compact ? 54 : double.NaN;
-        SelectionBlob.Height = compact ? 50 : 44;
-        SelectionBlob.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        foreach (Grid marker in new[] { SelectionBlob, LensLayer })
+        {
+            marker.Width = _compact ? 54 : double.NaN;
+            marker.Height = RowHeight;
+            marker.HorizontalAlignment = _compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        }
+        RestPill.CornerRadius = LensFallback.CornerRadius = new CornerRadius(RowHeight / 2);
         _labels?.Invalidate();
         RefreshLens();
         if (_isLoaded) DispatcherQueue.TryEnqueue(() => MoveSelection(animate: false));
@@ -169,14 +203,14 @@ public sealed partial class NavigationRail : UserControl
 
             // 样式切换会重置本地值，紧凑尺寸在样式之后应用。
             button.Width = _compact ? 54 : double.NaN;
-            button.Height = _compact ? 50 : 44;
+            button.Height = RowHeight;
             button.HorizontalAlignment = _compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = _compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-            button.Padding = _compact ? new Thickness(0) : new Thickness(12, 0, 12, 0);
+            button.Padding = _compact ? new Thickness(0) : new Thickness(13, 0, 12, 0);
             if (button.Content is StackPanel content && content.Children[1] is TextBlock label)
             {
                 content.Orientation = _compact ? Orientation.Vertical : Orientation.Horizontal;
-                content.Spacing = _compact ? 3 : 12;
+                content.Spacing = _compact ? 3 : 14;
                 label.FontSize = _compact ? 11 : 14;
                 label.HorizontalAlignment = HorizontalAlignment.Center;
                 label.Text = (_compact, target) switch
@@ -232,6 +266,7 @@ public sealed partial class NavigationRail : UserControl
         _lastY = pt.Position.Y;
         _lastSample = pt.Timestamp;
         _speed = 0;
+        _bounce.Press();
         AimAtPointer(pt);
         e.Handled = true;
     }
@@ -271,6 +306,7 @@ public sealed partial class NavigationRail : UserControl
         var pt = e.GetCurrentPoint(GestureSurface);
         if (pt.PointerId != _pointer) return;
         _pointer = null;
+        _bounce.Release();
         GestureSurface.ReleasePointerCapture(e.Pointer);
         _compression = 0;
         if (pt.Position.X < -8 || pt.Position.X > GestureSurface.ActualWidth + 8 ||
@@ -292,6 +328,7 @@ public sealed partial class NavigationRail : UserControl
         if (!ReferenceEquals(e.OriginalSource, GestureSurface)) return;
         if (_pointer != e.Pointer.PointerId) return;
         _pointer = null;
+        _bounce.Release();
         _compression = 0;
         Aim((int)_activeTarget * Step);
     }
@@ -326,6 +363,7 @@ public sealed partial class NavigationRail : UserControl
         if (MotionService.ReduceMotion)
         {
             StopMotion();
+            _bounce.Reset();
             _motion.Snap(y);
             PaintMotion();
             return;
@@ -340,18 +378,25 @@ public sealed partial class NavigationRail : UserControl
     private void OnMotionFrame(object? sender, object args)
     {
         long now = Stopwatch.GetTimestamp();
-        _motion.Advance(Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds);
+        double elapsed = Stopwatch.GetElapsedTime(_lastTick, now).TotalSeconds;
+        _motion.Advance(elapsed);
+        _bounce.Advance(elapsed);
         _lastTick = now;
         if (MotionService.ReduceMotion) _motion.Snap((int)_activeTarget * Step);
         PaintMotion();
-        if (!_motion.Moving) StopMotion();
+        if (!_motion.Moving && !_bounce.Moving) StopMotion();
     }
 
     private void PaintMotion()
     {
         double press = _motion.Pressure;
-        SelectionTransform.TranslateY = _motion.Position;
-        SelectionTransform.TranslateX = _motion.Cross;
+        SelectionTransform.TranslateY = LensTransform.Y = _motion.Position;
+        SelectionTransform.TranslateX = LensTransform.X = _motion.Cross;
+        BaseScale.ScaleX = BaseScale.ScaleY = 1 + LiquidPressBounce.Growth(Base.ActualWidth) * _bounce.Value;
+        // The lens starts exactly on the resting pill, so it can take over early without a double image.
+        double lens = _lensReady ? Math.Clamp(press * 3, 0, 1) : 0;
+        LensHost.Opacity = lens;
+        RestPill.Opacity = 1 - lens;
         SelectionTransform.ScaleX = SelectionTransform.ScaleY = 1;
         SelectionTransform.SkewX = 0;
         _lens?.SetInteraction(press, _lightX, _lightY);

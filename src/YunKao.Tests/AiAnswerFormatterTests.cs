@@ -7,6 +7,49 @@ public sealed class AiAnswerFormatterTests
 {
     private static Question Q(string type, params string[] options) => new() { QuestionType = type, Options = [.. options] };
 
+    [Fact]
+    public void Rejects_ambiguous_choices_and_preserves_corrections()
+    {
+        var choice = Q("单项选择题", "A. 苹果", "B. 香蕉");
+        foreach (string invalid in new[] { "AB", "C", "排除苹果，无法判断", "A. 香蕉" })
+            Assert.False(AiAnswerFormatter.IsValid(choice, AiAnswerFormatter.Normalize(choice, invalid)));
+        var correction = Q("判断改错题", "A. 对", "B. 错");
+        Assert.Equal("错，应改为乙", AiAnswerFormatter.Normalize(correction, "错，应改为乙"));
+        Assert.False(AiAnswerFormatter.IsValid(correction, "错"));
+        Assert.Equal("错", AiAnswerFormatter.Normalize(Q("判断题", "A. 不正确", "B. 正确"), "a"));
+    }
+
+    [Fact]
+    public void References_only_use_related_platform_material_and_prefer_same_chapter()
+    {
+        var q = Q("单选题", "A. 大", "B. 小");
+        q.Course = "通信原理";
+        q.Chapter = "数字传输";
+        q.Title = "信噪比越高误码率越如何变化";
+        var source = q.Clone();
+        source.Options = ["A. 小", "B. 大"];
+        source.Answer = "A";
+        source.Analysis = "原题教材数据";
+        var other = source.Clone();
+        other.Chapter = "信源编码";
+        other.Analysis = "其他章节";
+        var ai = source.Clone();
+        ai.AnswerSource = "ai";
+        ai.Analysis = "模型生成";
+        var foreign = source.Clone();
+        foreign.Course = "网络基础";
+        foreign.Analysis = "其他版本";
+        var bank = new QuestionBank([other, ai, foreign, source]);
+        string context = bank.Find(q);
+        Assert.Contains("平台答案：A. 小", context);
+        Assert.Contains("原题教材数据", context);
+        Assert.True(context.IndexOf("原题教材数据") < context.IndexOf("其他章节"));
+        Assert.DoesNotContain("模型生成", context);
+        Assert.DoesNotContain("其他版本", context);
+        q.Title = "光纤的分类";
+        Assert.Empty(bank.Find(q));
+    }
+
     [Theory]
     [InlineData("A", "A")]
     [InlineData("答案：B", "B")]

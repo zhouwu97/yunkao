@@ -9,11 +9,11 @@ public sealed class UpdateCheckState
     public DateTimeOffset? LastAttemptUtc { get; set; }
     public bool LastFailed { get; set; }
 
-    /// <summary>刚升级到新版本后的一段时间内不主动弹横幅打扰。</summary>
+    /// <summary>刚升级完或选了「稍后提醒」后，在这个时间之前不主动弹窗。</summary>
     public DateTimeOffset? NotBeforeUtc { get; set; }
 
-    /// <summary>已经弹过横幅的版本，每个新版本只提示一次。</summary>
-    public string? PromptedVersion { get; set; }
+    /// <summary>用户选择跳过的版本，不再为它弹窗；更高的版本照常提示。</summary>
+    public string? SkippedVersion { get; set; }
 
     /// <summary>上次运行的程序版本，用来识别「刚完成升级」。</summary>
     public string? LastRunVersion { get; set; }
@@ -31,6 +31,7 @@ public sealed class UpdateCheckStateStore
     public static readonly TimeSpan SuccessInterval = TimeSpan.FromHours(24);
     public static readonly TimeSpan FailureInterval = TimeSpan.FromHours(6);
     public static readonly TimeSpan QuietAfterUpgrade = TimeSpan.FromHours(24);
+    public static readonly TimeSpan SnoozeInterval = TimeSpan.FromHours(24);
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly object _gate = new();
@@ -101,7 +102,7 @@ public sealed class UpdateCheckStateStore
     }
 
     /// <summary>
-    /// 记录本次运行的版本。版本与上次不同（刚升级或首次安装）时，24 小时内不主动弹横幅。
+    /// 记录本次运行的版本。版本与上次不同（刚升级或首次安装）时，24 小时内不主动弹窗。
     /// 返回值表示是否发生了变化，需要保存。
     /// </summary>
     public static bool NoteRunningVersion(UpdateCheckState state, string currentVersion, DateTimeOffset now)
@@ -118,11 +119,14 @@ public sealed class UpdateCheckStateStore
         return true;
     }
 
-    /// <summary>是否应当为这个版本弹出一次横幅。</summary>
+    /// <summary>「稍后提醒」：24 小时后的下一次启动再弹窗。</summary>
+    public static void Snooze(UpdateCheckState state, DateTimeOffset now) => state.NotBeforeUtc = now + SnoozeInterval;
+
+    /// <summary>是否应当为这个版本弹窗。</summary>
     public static bool ShouldPrompt(UpdateCheckState state, ReleaseInfo release, string currentVersion, DateTimeOffset now)
     {
         if (!VersionComparer.IsNewer(release.Version, currentVersion)) return false;
-        if (string.Equals(state.PromptedVersion, release.Version, StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.Equals(state.SkippedVersion, release.Version, StringComparison.OrdinalIgnoreCase)) return false;
         return state.NotBeforeUtc is not { } notBefore || now >= notBefore;
     }
 }

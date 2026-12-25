@@ -18,8 +18,6 @@
     <Setter Property="Padding" Value="14" />
     <Setter Property="Blur" Value="True" />
     <Setter Property="ShowSheen" Value="True" />
-    <Setter Property="BlurAmount" Value="0.25" />
-    <Setter Property="TintScale" Value="0.65" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="VerticalContentAlignment" Value="Stretch" />
     <Setter Property="IsTabStop" Value="False" />
@@ -60,7 +58,5 @@
   <Style x:Key="GlassGroupStyle" TargetType="controls:GlassPanel" BasedOn="{StaticResource GlassPanelBaseStyle}">
     <Setter Property="Padding" Value="0" />
     <Setter Property="CornerRadius" Value="28" />
-    <Setter Property="TintScale" Value="0.65" />
-    <Setter Property="RefractionAmount" Value="28" />
   </Style>
 </ResourceDictionary>

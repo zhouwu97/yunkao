@@ -325,11 +325,11 @@ class SettingsDialog(QDialog):
         )
         self._add_toggle_row(
             layout,
-            "导出时自动补全缺失答案",
+            "提取时自动补全缺失答案",
             self.chk_ai_fill,
         )
 
-        self.lbl_ai_warning = QLabel("AI 生成内容可能不准确，请注意甄别。")
+        self.lbl_ai_warning = QLabel("会发送缺答题、课程章节和相关平台原题与答案解析。AI 生成内容可能不准确，请核对。")
         self.lbl_ai_warning.setObjectName("warningText")
         layout.addWidget(self.lbl_ai_warning)
         layout.addSpacing(4)

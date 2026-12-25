@@ -77,15 +77,15 @@ public sealed partial class LiquidGlassToggleSwitch : Control
         _fill=GetTemplateChild("PART_Fill") as Border; _solid=GetTemplateChild("PART_Solid") as Border;
         _glass=GetTemplateChild("PART_Glass") as Grid;
         double scale = PreviewScale;
-        MinWidth = 56 * scale;
+        MinWidth = 64 * scale;
         MinHeight = 44 * scale;
-        if (_track is not null) { _track.Width = 56 * scale; _track.Height = 44 * scale; }
+        if (_track is not null) { _track.Width = 64 * scale; _track.Height = 44 * scale; }
         if (_thumb is not null)
         {
-            _thumb.Width = 30 * scale; _thumb.Height = 24 * scale;
-            _thumb.Margin = new Thickness(3 * scale, 0, 0, 0); _thumb.RenderTransform = _pose;
+            _thumb.Width = 38 * scale; _thumb.Height = 24 * scale;
+            _thumb.Margin = new Thickness(2 * scale, 0, 0, 0); _thumb.RenderTransform = _pose;
         }
-        if (_fill is not null) { _fill.Height = 30 * scale; _fill.CornerRadius = new CornerRadius(15 * scale); }
+        if (_fill is not null) { _fill.Height = 28 * scale; _fill.CornerRadius = new CornerRadius(14 * scale); }
         if (_solid is not null) _solid.CornerRadius = new CornerRadius(12 * scale);
         if (_glass is not null) _glass.Margin = new Thickness(-10 * scale);
         _motion.SetState(IsOn,true); Paint();
@@ -150,7 +150,7 @@ public sealed partial class LiquidGlassToggleSwitch : Control
     {
         _motion.Elastic = UseLensOptics;
         _renderer?.SetMaterial(new(new GlassCorners((float)(12 * PreviewScale)), 0,
-            (UseLensOptics ? LiquidLensPreset.Refraction : 8) * (float)PreviewScale, 1,
+            (UseLensOptics ? 6 : 8) * (float)PreviewScale, 1,
             Color.FromArgb(255, 255, 255, 255), .012f, true, (float)(10 * PreviewScale), .5f, 0,
             CompareOnly: CompareOnly, LensOptics: UseLensOptics));
     }
@@ -166,8 +166,8 @@ public sealed partial class LiquidGlassToggleSwitch : Control
         if (_track is null || _thumb is null || _fill is null || _solid is null || _glass is null) return;
         double progress=_motion.TrackProgress, pressure=MotionService.ReduceMotion?0:Math.Min(1,_motion.Pressure);
         bool dark=ActualTheme==ElementTheme.Dark;
-        Color off=dark?Color.FromArgb(255,91,88,106):Color.FromArgb(255,207,203,211);
-        Color on=Color.FromArgb(255,42,211,77);
+        Color off=dark?Color.FromArgb(255,74,69,89):Color.FromArgb(255,213,207,221);
+        Color on=dark?Color.FromArgb(255,143,121,187):Color.FromArgb(255,98,81,139);
         byte Blend(byte a,byte b)=>(byte)Math.Round(a+(b-a)*progress);
         _fill.Background=new SolidColorBrush(Color.FromArgb(255,Blend(off.R,on.R),Blend(off.G,on.G),Blend(off.B,on.B)));
         double sx=MotionService.ReduceMotion?1:_motion.ScaleX, sy=MotionService.ReduceMotion?1:_motion.ScaleY;

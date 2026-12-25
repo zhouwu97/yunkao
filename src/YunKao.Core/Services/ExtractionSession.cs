@@ -2,7 +2,11 @@ using YunKao.Core.Models;
 
 namespace YunKao.Core.Services;
 
-public readonly record struct AiProgress(int Saved, int Missing, int Filled, int Pending, int Failed);
+public readonly record struct AiProgress(int Saved, int Missing, int Filled, int Pending, int Failed,
+    int IncompleteChoices = 0, string? LastFailure = null)
+{
+    public int CanFillCount => Missing - IncompleteChoices;
+}
 
 public enum ExtractionStatus
 {
@@ -14,6 +18,21 @@ public enum ExtractionStatus
     Error,
 }
 
+public static class ExtractionTiming
+{
+    // 题目解析和图片读取计入停留时间，避免重复等待。
+    public static int RemainingDelayMs(ExtractionSpeed speed, long elapsedMs)
+    {
+        int interval = speed switch
+        {
+            ExtractionSpeed.Standard => 450,
+            ExtractionSpeed.Slow => 1000,
+            _ => 0,
+        };
+        return (int)Math.Max(0, interval - Math.Max(0, elapsedMs));
+    }
+}
+
 /// <summary>
 /// 提取生命周期的唯一事实来源。UI 只订阅变化，不直接维护题目集合和旧会话判断。
 /// </summary>
@@ -23,13 +42,17 @@ public sealed class ExtractionSession
     private readonly HashSet<string> _seenKeys = new(StringComparer.Ordinal);
     private readonly List<Question> _questions = [];
     private int _missingAnswers;
+    private int _incompleteChoices;
+    private string? _lastAiFailure;
     private int _aiAnswers;
     // SessionId 用于持久化和展示；回调令牌另外维护，停止/恢复时可以立即让在途回调失效。
     private Guid _callbackSessionId;
+    private bool _pausedAtPracticeEnd;
     private (ExtractionStatus Status, Guid CallbackId)? _beforeBackfill;
 
     public Guid SessionId { get; private set; }
     public ExtractionStatus Status { get; private set; } = ExtractionStatus.Idle;
+    public bool IsPausedAtPracticeEnd => Status == ExtractionStatus.Paused && _pausedAtPracticeEnd;
     public int Current { get; private set; }
     public int Total { get; private set; }
     public int SavedCount { get { lock (_gate) return _questions.Count; } }
@@ -37,9 +60,12 @@ public sealed class ExtractionSession
     public int AiFailedCount { get; private set; }
     public AiProgress AiProgress
     {
-        get { lock (_gate) return new(_questions.Count, _missingAnswers, _aiAnswers, AiPending, AiFailedCount); }
+        get { lock (_gate) return new(_questions.Count, _missingAnswers, _aiAnswers, AiPending, AiFailedCount,
+            _incompleteChoices, _lastAiFailure); }
     }
     public int DuplicateCount { get; private set; }
+    /// <summary>重新读取时更正了平台答案的题数，仅用于本次运行的提示。</summary>
+    public int RefreshedCount { get; private set; }
     public int ErrorCount { get; private set; }
     public DateTimeOffset? StartedAt { get; private set; }
     public DateTimeOffset? EndedAt { get; private set; }
@@ -93,7 +119,8 @@ public sealed class ExtractionSession
             LastQuestionMarker = "";
             _seenKeys.Clear();
             _questions.Clear();
-            _missingAnswers = _aiAnswers = 0;
+            _missingAnswers = _aiAnswers = _incompleteChoices = 0;
+            _lastAiFailure = null;
         }
 
         RaiseChanged();
@@ -105,6 +132,22 @@ public sealed class ExtractionSession
         lock (_gate)
         {
             if (Status != ExtractionStatus.Running) return false;
+            _pausedAtPracticeEnd = false;
+            Status = ExtractionStatus.Paused;
+        }
+
+        RaiseChanged();
+        return true;
+    }
+
+    // 一次任务可以跨多套练习。到末题只暂停，保留去重记录和正在进行的补答。
+    public bool TryPauseAtPracticeEnd(bool browserReportedEnd = false)
+    {
+        lock (_gate)
+        {
+            if (Status != ExtractionStatus.Running) return false;
+            if (!browserReportedEnd && (Total == 0 || Current < Total)) return false;
+            _pausedAtPracticeEnd = true;
             Status = ExtractionStatus.Paused;
         }
 
@@ -175,7 +218,8 @@ public sealed class ExtractionSession
             LastQuestionMarker = "";
             _seenKeys.Clear();
             _questions.Clear();
-            _missingAnswers = _aiAnswers = 0;
+            _missingAnswers = _aiAnswers = _incompleteChoices = 0;
+            _lastAiFailure = null;
         }
 
         RaiseChanged();
@@ -244,12 +288,64 @@ public sealed class ExtractionSession
             else
             {
                 DuplicateCount++;
+                RefreshPlatformAnswer(key, question);
                 changed = true;
             }
         }
 
         if (changed) RaiseChanged();
         return added;
+    }
+
+    // 旧版本可能解析错答案。重新读到同一题时以网页上的平台答案为准，选项和答案一起更新。
+    private void RefreshPlatformAnswer(string key, Question question)
+    {
+        if (!question.HasAnswer || question.AnswerSource != "dom" || question.MissingChoiceOptions) return;
+        var stored = _questions.Find(item => QuestionKeyBuilder.Build(item) == key);
+        if (stored is null || (stored.Answer == question.Answer && stored.AnswerSource == "dom")) return;
+        CountAnswer(stored, -1);
+        stored.Options = [.. question.Options];
+        stored.Answer = question.Answer;
+        stored.AnswerSource = "dom";
+        stored.AnswerConfidence = null;
+        stored.DiagramSvg = null;
+        stored.Evidence = null;
+        stored.PreviousAnswer = null;
+        if (stored.AnalysisSource != "dom" || !AnswerPolicy.IsPlaceholder(question.Analysis))
+        {
+            stored.Analysis = question.Analysis;
+            stored.AnalysisSource = "dom";
+        }
+        CountAnswer(stored, 1);
+        RefreshedCount++;
+    }
+
+    /// <summary>
+    /// 同一任务里已有内容相同且有答案的题时直接沿用，优先平台答案，不再请求 AI。
+    /// </summary>
+    public bool TryReuseAnswer(Guid sessionId, Question question)
+    {
+        string content = QuestionKeyBuilder.BuildContent(question);
+        if (content.Length == 0) return false;
+        Question? source;
+        lock (_gate)
+        {
+            if (sessionId != SessionId) return false;
+            source = _questions.Where(item => item.HasAnswer && QuestionKeyBuilder.BuildContent(item) == content)
+                .OrderBy(item => item.AnswerSource == "ai").FirstOrDefault()?.Clone();
+        }
+        return source is not null && TryUpdateQuestion(sessionId, question, item =>
+        {
+            if (item.HasAnswer) return;
+            item.Answer = source.Answer;
+            item.AnswerSource = source.AnswerSource;
+            item.AnswerConfidence = source.AnswerConfidence;
+            item.DiagramSvg = source.DiagramSvg;
+            item.Evidence = source.Evidence;
+            if (!AnswerPolicy.IsPlaceholder(item.Analysis)) return;
+            item.Analysis = source.Analysis;
+            item.AnalysisSource = source.AnalysisSource;
+        });
     }
 
     public bool TryUpdateQuestion(Guid sessionId, Question question, Action<Question> update)
@@ -312,23 +408,37 @@ public sealed class ExtractionSession
     }
 
     // 一次登记整批，避免首个请求已结束而后续题目还没入队。恢复的快照无需重新访问网页。
-    public IReadOnlyList<Question> BeginAiBackfill(Guid sessionId)
+    /// <param name="redo">重新作答已有的 AI 答案。旧答案一直保留到新答案返回，失败时不会丢失。</param>
+    public IReadOnlyList<Question> BeginAiBackfill(Guid sessionId, int? confirmedCount = null, bool redo = false)
     {
         Question[] pending;
         lock (_gate)
         {
             if (sessionId != SessionId || AiPending != 0
                 || Status is ExtractionStatus.Running or ExtractionStatus.Completing) return [];
-            pending = _questions.Where(q => !q.HasAnswer).Select(q => q.Clone()).ToArray();
-            if (pending.Length == 0) return [];
+            pending = _questions.Where(q => redo ? q.CanRedoAnswer : !q.HasAnswer && !q.MissingChoiceOptions)
+                .Select(q => redo ? WithoutAiAnswer(q) : q.Clone()).ToArray();
+            if (pending.Length == 0 || (confirmedCount.HasValue && confirmedCount != pending.Length)) return [];
             _beforeBackfill = (Status, _callbackSessionId);
             _callbackSessionId = sessionId;
             Status = ExtractionStatus.Completing;
             AiPending = pending.Length;
             AiFailedCount = 0;
+            _lastAiFailure = null;
         }
         RaiseChanged();
         return pending;
+    }
+
+    // 不把旧答案和旧解析交给模型，否则会照着旧结论再写一遍。
+    private static Question WithoutAiAnswer(Question question)
+    {
+        Question copy = question.Clone();
+        copy.Answer = "";
+        copy.DiagramSvg = null;
+        copy.Evidence = null;
+        if (copy.AnalysisSource == "ai") copy.Analysis = "";
+        return copy;
     }
 
     public bool IncrementAiPending(Guid sessionId)
@@ -346,13 +456,17 @@ public sealed class ExtractionSession
     /// <summary>
     /// 为当前会话完成 AI 任务。旧回调直接丢弃，防止状态漂移。
     /// </summary>
-    public bool CompleteAiTask(Guid sessionId, bool succeeded)
+    public bool CompleteAiTask(Guid sessionId, bool succeeded, string? failure = null)
     {
         lock (_gate)
         {
             if (sessionId != SessionId || sessionId != _callbackSessionId) return false;
             AiPending = Math.Max(0, AiPending - 1);
-            if (!succeeded) AiFailedCount++;
+            if (!succeeded)
+            {
+                AiFailedCount++;
+                _lastAiFailure = failure;
+            }
             if (AiPending == 0 && Status == ExtractionStatus.Completing)
             {
                 if (_beforeBackfill is { } previous)
@@ -445,7 +559,8 @@ public sealed class ExtractionSession
             EndedAt = snapshot.EndedAt;
             SourceUrl = snapshot.SourceUrl ?? "";
             _questions.Clear();
-            _missingAnswers = _aiAnswers = 0;
+            _missingAnswers = _aiAnswers = _incompleteChoices = 0;
+            _lastAiFailure = null;
             _seenKeys.Clear();
             foreach (Question question in snapshot.Questions)
             {
@@ -455,6 +570,7 @@ public sealed class ExtractionSession
                 _seenKeys.Add(QuestionKeyBuilder.Build(clone));
                 LastQuestionMarker = clone.Marker;
             }
+            _pausedAtPracticeEnd = false;
             Status = ExtractionStatus.Paused;
         }
 
@@ -479,7 +595,11 @@ public sealed class ExtractionSession
     // 在写入时维护计数，避免每次进度变化都重新解析所有题目的答案。
     private void CountAnswer(Question question, int delta)
     {
-        if (!question.HasAnswer) _missingAnswers += delta;
+        if (!question.HasAnswer)
+        {
+            _missingAnswers += delta;
+            if (question.MissingChoiceOptions) _incompleteChoices += delta;
+        }
         else if (question.AnswerSource == "ai") _aiAnswers += delta;
     }
 

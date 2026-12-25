@@ -2,13 +2,15 @@
 <!--
   控件样式（全部基于原生控件，保留键盘焦点、Command 和禁用态）：
     PrimaryButtonStyle         墨蓝实色主按钮
-    SecondaryButtonStyle       内容区次按钮：可形变液态玻璃
+    SecondaryButtonStyle       面板内次按钮：平面淡紫胶囊
     DangerButtonStyle          警示操作
     SubtleButtonStyle          文字按钮
-    IconButtonStyle            图标按钮
-    SidebarButtonStyle         外框上的半透明按钮（任务卡内）
+    IconButtonStyle            面板内图标按钮（平面）
+    GlassIconButtonStyle       页面标题旁的圆形玻璃按钮
+    SidebarButtonStyle         任务卡内的平面按钮
     SidebarIconButtonStyle     外框上的图标按钮
-    SegmentRadioStyle          分段选择（滑块式）
+    TabRadioStyle              LiquidTabs 中的一项
+    GlassTabsStyle / SegmentTabsStyle  分类栏 / 面板内分段选择
     RowItemStyle               分组列表行
 -->
 <ResourceDictionary
@@ -120,7 +122,7 @@
       <controls:LiquidGlassSurface x:Name="GlassSurface" Tint="{TemplateBinding Background}"
                     SolidBackground="{ThemeResource ControlFillBrush}"
                     SurfaceCorners="{TemplateBinding CornerRadius}"
-                    BlurAmount="0.25" RefractionAmount="20" TintScale="0.65" />
+                    />
       <Border BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}"
               Opacity="{Binding FallbackOpacity, ElementName=GlassSurface}" IsHitTestVisible="False" />
       <ContentPresenter x:Name="ContentPresenter"
@@ -189,13 +191,19 @@
     <Setter Property="BorderBrush" Value="{ThemeResource AccentRimBrush}" />
     <Setter Property="Foreground" Value="{ThemeResource OnAccentBrush}" />
     <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="CornerRadius" Value="17" />
   </Style>
 
   <Style x:Key="SecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
-    <Setter Property="Template" Value="{StaticResource GlassButtonTemplate}" />
-    <Setter Property="Background" Value="{ThemeResource ControlFillBrush}" />
-    <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeBrush}" />
-    <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+    <Setter Property="Template" Value="{StaticResource StandardButtonTemplate}" />
+    <Setter Property="Background" Value="{ThemeResource TintedFillBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{ThemeResource TintedTextBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Padding" Value="18,6" />
+    <Setter Property="CornerRadius" Value="17" />
   </Style>
 
   <Style x:Key="DangerButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
@@ -216,7 +224,7 @@
   </Style>
 
   <Style x:Key="IconButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
-    <Setter Property="Template" Value="{StaticResource GlassButtonTemplate}" />
+    <Setter Property="CornerRadius" Value="17" />
     <Setter Property="Width" Value="34" />
     <Setter Property="Height" Value="34" />
     <Setter Property="MinHeight" Value="0" />
@@ -224,15 +232,27 @@
     <Setter Property="FontSize" Value="15" />
   </Style>
 
-  <Style x:Key="SidebarButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
+  <Style x:Key="GlassIconButtonStyle" TargetType="Button" BasedOn="{StaticResource IconButtonStyle}">
     <Setter Property="Template" Value="{StaticResource GlassButtonTemplate}" />
-    <Setter Property="Background" Value="{ThemeResource GlassInsetBrush}" />
-    <Setter Property="BorderBrush" Value="{ThemeResource GlassInsetStrokeBrush}" />
+    <Setter Property="Background" Value="{ThemeResource GlassTintBrush}" />
+    <Setter Property="BorderBrush" Value="{ThemeResource GlassRimBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="CornerRadius" Value="20" />
+  </Style>
+
+  <Style x:Key="SidebarButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
+    <Setter Property="Template" Value="{StaticResource StandardButtonTemplate}" />
+    <Setter Property="Background" Value="{ThemeResource RailButtonBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
     <Setter Property="Foreground" Value="{ThemeResource SidebarTextBrush}" />
-    <Setter Property="MinHeight" Value="30" />
-    <Setter Property="Padding" Value="10,4" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Padding" Value="8,4" />
     <Setter Property="CornerRadius" Value="9" />
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="13" />
   </Style>
 
   <Style x:Key="SidebarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource ButtonBaseStyle}">
@@ -246,10 +266,6 @@
     <Setter Property="Padding" Value="0" />
     <Setter Property="CornerRadius" Value="7" />
     <Setter Property="FontSize" Value="13" />
-  </Style>
-
-  <Style x:Key="SidebarGlassIconButtonStyle" TargetType="Button" BasedOn="{StaticResource SidebarIconButtonStyle}">
-    <Setter Property="Template" Value="{StaticResource GlassButtonTemplate}" />
   </Style>
 
   <!-- 导航只有移动玻璃透镜作为背景；原生按钮仍提供焦点、键盘与自动化。 -->
@@ -295,31 +311,28 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
-  <!-- 分段选择：纸色轨道上的白色滑块 -->
-  <Style x:Key="SegmentRadioStyle" TargetType="RadioButton">
+  <!-- 横向单选栏里的一项：只画文字，选中块和透镜由 LiquidTabs 绘制 -->
+  <Style x:Key="TabRadioStyle" TargetType="RadioButton">
     <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}" />
     <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Padding" Value="16,5" />
+    <Setter Property="Padding" Value="4,0" />
     <Setter Property="MinHeight" Value="30" />
     <Setter Property="MinWidth" Value="0" />
-    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="CornerRadius" Value="15" />
     <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
-    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="UseSystemFocusVisuals" Value="True" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="RadioButton">
-          <Grid x:Name="RootGrid" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}">
+          <Grid x:Name="RootGrid" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal" />
-                <VisualState x:Name="PointerOver">
-                  <VisualState.Setters>
-                    <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextPrimaryBrush}" />
-                  </VisualState.Setters>
-                </VisualState>
+                <VisualState x:Name="PointerOver" />
                 <VisualState x:Name="Pressed" />
                 <VisualState x:Name="Disabled">
                   <VisualState.Setters>
@@ -330,8 +343,7 @@
               <VisualStateGroup x:Name="CheckStates">
                 <VisualState x:Name="Checked">
                   <VisualState.Setters>
-                    <Setter Target="Thumb.Opacity" Value="1" />
-                    <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+                    <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource TabSelectedTextBrush}" />
                     <Setter Target="ContentPresenter.FontWeight" Value="SemiBold" />
                   </VisualState.Setters>
                 </VisualState>
@@ -339,13 +351,6 @@
                 <VisualState x:Name="Indeterminate" />
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
-            <Grid x:Name="Thumb" Opacity="0" IsHitTestVisible="False">
-              <controls:LiquidGlassSurface Tint="{ThemeResource SegmentThumbBrush}"
-                    SolidBackground="{ThemeResource SegmentThumbBrush}"
-                    SurfaceCorners="{TemplateBinding CornerRadius}" BlurAmount="0.25" RefractionAmount="20" TintScale="0.65" />
-              <Border BorderBrush="{ThemeResource SegmentThumbStrokeBrush}" BorderThickness="1"
-                      CornerRadius="{TemplateBinding CornerRadius}" />
-            </Grid>
             <ContentPresenter x:Name="ContentPresenter"
                               Content="{TemplateBinding Content}"
                               ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -360,12 +365,20 @@
     </Setter>
   </Style>
 
-  <!-- 分段控件的轨道容器 -->
-  <Style x:Key="SegmentTrackStyle" TargetType="Border">
-    <Setter Property="Background" Value="{ThemeResource SegmentTrackBrush}" />
-    <Setter Property="CornerRadius" Value="10" />
-    <Setter Property="Padding" Value="2" />
-    <Setter Property="HorizontalAlignment" Value="Left" />
+  <Style x:Key="GlassTabsStyle" TargetType="controls:LiquidTabs">
+    <Setter Property="Height" Value="44" />
+    <Setter Property="TrackBrush" Value="{ThemeResource GlassTintBrush}" />
+    <Setter Property="PillBrush" Value="{ThemeResource TabPillBrush}" />
+    <Setter Property="SelectedInk" Value="{ThemeResource TabSelectedTextBrush}" />
+  </Style>
+  <Style x:Key="SegmentTabsStyle" TargetType="controls:LiquidTabs">
+    <Setter Property="IsFlat" Value="True" />
+    <Setter Property="Width" Value="254" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="TrackBrush" Value="{ThemeResource FieldFillBrush}" />
+    <Setter Property="PillBrush" Value="{ThemeResource SegmentPillBrush}" />
+    <Setter Property="SelectedInk" Value="{ThemeResource TabSelectedTextBrush}" />
   </Style>
 
   <!-- 分组容器：内容卡片里的一组行 -->
@@ -376,12 +389,36 @@
     <Setter Property="CornerRadius" Value="12" />
   </Style>
 
+  <!-- 玻璃面板里的列表行：行高由模板决定，行间细线由模板绘制 -->
+  <Style x:Key="PanelRowStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Padding" Value="16,0" />
+    <Setter Property="Margin" Value="8,0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="CornerRadius" Value="14" />
+  </Style>
+
   <Style x:Key="RowItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Padding" Value="16,12" />
     <Setter Property="Margin" Value="4,2" />
     <Setter Property="MinHeight" Value="0" />
     <Setter Property="CornerRadius" Value="8" />
+  </Style>
+
+  <Style TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="12,7,8,7" />
+  </Style>
+  <Style TargetType="PasswordBox" BasedOn="{StaticResource DefaultPasswordBoxStyle}">
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="12,7,8,7" />
+  </Style>
+  <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="MinHeight" Value="36" />
   </Style>
 
   <Style x:Key="AddressBarStyle" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">

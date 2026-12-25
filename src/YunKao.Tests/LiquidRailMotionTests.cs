@@ -49,6 +49,22 @@ public sealed class LiquidRailMotionTests
     }
 
     [Fact]
+    public void Lens_arrives_firmly_without_visible_overshoot()
+    {
+        var motion = new LiquidRailMotion();
+        motion.Aim(196);
+        double furthest = 0, stretch = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            motion.Advance(1d / 120);
+            furthest = Math.Max(furthest, motion.Position);
+            stretch = Math.Max(stretch, motion.Stretch);
+        }
+        Assert.InRange(furthest, 195.5, 197);
+        Assert.InRange(stretch, .04, .15);
+    }
+
+    [Fact]
     public void Faster_drag_has_more_deformation_and_a_held_surface_relaxes()
     {
         static (double Stretch, double Bend) Drag(double duration)

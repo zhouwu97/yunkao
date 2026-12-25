@@ -8,7 +8,7 @@ namespace YunKao.Controls;
 
 public sealed partial class BrowserBar : UserControl
 {
-    internal void ConnectGlass(LiquidGlassScene scene) => ToolbarGlass.Connect(scene, ToolbarShell);
+    internal void ConnectGlass(LiquidGlassScene scene) => ToolbarGlass.Connect(scene);
 
     public BrowserBar()
     {
